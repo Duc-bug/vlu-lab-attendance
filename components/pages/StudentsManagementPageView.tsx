@@ -1,0 +1,882 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
+import {
+  Users,
+  UserPlus,
+  Search,
+  GraduationCap,
+  Phone,
+  Mail,
+  CheckCircle2,
+  X,
+  Trash2,
+  Pencil,
+  AlertTriangle,
+  Sparkles,
+  QrCode,
+  FileSpreadsheet,
+  ChevronDown,
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import ProtectedRoute from "@/components/ProtectedRoute";
+import { parseVluStudentInfo, extractCohort } from "@/lib/vlu-student-helper";
+import { getAssetPath } from "@/lib/asset-path";
+import { useLanguage } from "@/lib/language-context";
+import StudentQrModal from "@/components/modals/StudentQrModal";
+import StudentBulkImportModal from "@/components/modals/StudentBulkImportModal";
+import {
+  StudentInputErrors,
+  StudentInputField,
+  StudentInputValues,
+  validateStudentInput,
+} from "@/lib/student-validation";
+
+const STUDENT_FIELD_ORDER: StudentInputField[] = ["studentCode", "fullName", "className", "phone", "email"];
+const STUDENT_CLASS_OPTIONS = [
+  { value: "K30CNTT01", label: "Khóa K30 - CNTT 01" },
+  { value: "K29CNTT16", label: "Khóa K29 - CNTT 16" },
+  { value: "K29CNTT01", label: "Khóa K29 - CNTT 01" },
+  { value: "K28CNTT01", label: "Khóa K28 - CNTT 01" },
+  { value: "K27CNTT25", label: "Khóa K27 - CNTT 25" },
+  { value: "K29QKD01", label: "Khóa K29 - QTKD 01" },
+  { value: "KHACH", label: "Khách vãng lai / Khác" },
+];
+
+async function readJsonSafe(res: Response): Promise<{ data: any | null; status: number }> {
+  try {
+    const text = await res.text();
+    if (!text.trim()) return { data: null, status: res.status };
+    try {
+      return { data: JSON.parse(text), status: res.status };
+    } catch {
+      return { data: null, status: res.status };
+    }
+  } catch {
+    return { data: null, status: res.status };
+  }
+}
+
+function getStudentRequestError(status: number, data: any | null, copy: ReturnType<typeof useLanguage>["t"]["students"]): string {
+  if (status === 401 || status === 403) return copy.requestDenied;
+  if (status === 404) return copy.notFound;
+  if (status === 405) return copy.unsupported;
+  if (status >= 500) return copy.serverError;
+  if (!data) return copy.invalidResponse;
+  return copy.saveError;
+}
+
+function focusFirstStudentField(prefix: string, errors: StudentInputErrors) {
+  const field = STUDENT_FIELD_ORDER.find((name) => errors[name]);
+  if (field) setTimeout(() => document.getElementById(`${prefix}-${field}`)?.focus(), 0);
+}
+
+function applyStudentResponseError(
+  data: any | null,
+  status: number,
+  prefix: string,
+  setFieldErrors: (errors: StudentInputErrors) => void,
+  setFormError: (error: string) => void,
+  copy: ReturnType<typeof useLanguage>["t"]["students"]
+) {
+  const errors: StudentInputErrors = {};
+  if (data?.errors && typeof data.errors === "object") {
+    for (const field of STUDENT_FIELD_ORDER) {
+      if (typeof data.errors[field] === "string") errors[field] = data.errors[field];
+    }
+  }
+  if (Object.keys(errors).length > 0) {
+    setFieldErrors(errors);
+    focusFirstStudentField(prefix, errors);
+    return;
+  }
+  setFormError(getStudentRequestError(status, data, copy));
+}
+
+function StudentFormFields({
+  prefix,
+  values,
+  errors,
+  onChange,
+  studentCodeHint,
+  showClassQuickPicks = false,
+}: {
+  prefix: string;
+  values: StudentInputValues;
+  errors: StudentInputErrors;
+  onChange: (field: StudentInputField, value: string) => void;
+  studentCodeHint: string;
+  showClassQuickPicks?: boolean;
+}) {
+  const { lang, t } = useLanguage();
+  const copy = t.students;
+  const [classOptionsOpen, setClassOptionsOpen] = useState(false);
+  const fieldId = (field: StudentInputField) => `${prefix}-${field}`;
+  const fieldProps = (field: StudentInputField) => ({
+    id: fieldId(field),
+    "aria-invalid": Boolean(errors[field]) || undefined,
+    "aria-describedby": errors[field] ? `${fieldId(field)}-error` : undefined,
+  });
+  const inputClass = (field: StudentInputField) =>
+    "w-full rounded-xl border px-3 py-2 text-gray-900 focus:outline-none focus:ring-2 " +
+    (field === "studentCode" ? "font-mono " : "") +
+    (errors[field]
+      ? "border-rose-400 bg-rose-50/40 focus:ring-rose-200"
+      : "border-gray-200 bg-gray-50 focus:border-rose-400 focus:ring-rose-100");
+  const fieldError = (field: StudentInputField) => errors[field] ? (
+    <p id={`${fieldId(field)}-error`} className="mt-1 text-xs text-rose-600">{errors[field]}</p>
+  ) : null;
+
+  return (
+    <>
+      <div>
+        <label htmlFor={fieldId("studentCode")} className="mb-1 block font-semibold text-gray-700">{copy.mssv}</label>
+        <input
+          {...fieldProps("studentCode")}
+          type="text"
+          placeholder={lang === "en" ? "e.g. 2373401010100" : "vd: 2373401010100"}
+          value={String(values.studentCode ?? "")}
+          onChange={(event) => onChange("studentCode", event.target.value)}
+          className={inputClass("studentCode")}
+        />
+        {fieldError("studentCode")}
+        <span className="mt-0.5 block text-[10px] text-gray-400">{studentCodeHint}</span>
+      </div>
+
+      <div>
+        <label htmlFor={fieldId("fullName")} className="mb-1 block font-semibold text-gray-700">{copy.fullName}</label>
+        <input
+          {...fieldProps("fullName")}
+          type="text"
+          placeholder={lang === "en" ? "e.g. Nguyen Thien Duc" : "vd: Nguyễn Thiện Đức"}
+          value={String(values.fullName ?? "")}
+          onChange={(event) => onChange("fullName", event.target.value)}
+          className={inputClass("fullName")}
+        />
+        {fieldError("fullName")}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <label htmlFor={fieldId("className")} className="font-semibold text-gray-700">{copy.className}</label>
+            <span className="text-[10px] text-gray-400">{copy.chooseOrEnter}</span>
+          </div>
+          <div className="relative">
+            <input
+              {...fieldProps("className")}
+              type="text"
+              placeholder="vd: K29CNTT16, K30CNTT01..."
+              value={String(values.className ?? "")}
+              onFocus={() => setClassOptionsOpen(true)}
+              onClick={() => setClassOptionsOpen(true)}
+              onBlur={() => setTimeout(() => setClassOptionsOpen(false), 120)}
+              onChange={(event) => {
+                onChange("className", event.target.value);
+                setClassOptionsOpen(true);
+              }}
+              className={`${inputClass("className")} pr-9`}
+              aria-expanded={classOptionsOpen}
+              aria-controls={`${prefix}-class-options`}
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              aria-label={copy.showClassList}
+              aria-expanded={classOptionsOpen}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setClassOptionsOpen((open) => !open)}
+              className="absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-500"
+            >
+              <ChevronDown className="h-4 w-4" />
+            </button>
+            {classOptionsOpen && (
+              <ul
+                id={`${prefix}-class-options`}
+                role="listbox"
+                className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+              >
+                {STUDENT_CLASS_OPTIONS.map((option) => (
+                  <li key={option.value} role="option" aria-selected={values.className === option.value}>
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        onChange("className", option.value);
+                        setClassOptionsOpen(false);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      {lang === "en" ? option.label.replace("Khóa", "Cohort").replace("CNTT", "IT").replace("QKD", "Business").replace("Khách vãng lai / Khác", "Guest / Other") : option.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {fieldError("className")}
+          {showClassQuickPicks && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {["K30CNTT01", "K29CNTT16", "K28CNTT01", "K27CNTT25"].map((value) => (
+                <button key={value} type="button" onClick={() => onChange("className", value)} className="cursor-pointer rounded border border-gray-200 bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600 transition hover:bg-rose-50 hover:text-rose-600">
+                  {value}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div>
+          <label htmlFor={fieldId("phone")} className="mb-1 block font-semibold text-gray-700">{copy.phone}</label>
+          <input
+            {...fieldProps("phone")}
+            type="tel"
+            placeholder={lang === "en" ? "e.g. +84 912 345 678" : "vd: 0912345678"}
+            value={String(values.phone ?? "")}
+            onChange={(event) => onChange("phone", event.target.value)}
+            className={inputClass("phone")}
+          />
+          {fieldError("phone")}
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor={fieldId("email")} className="mb-1 block font-semibold text-gray-700">Email</label>
+        <input
+          {...fieldProps("email")}
+          type="email"
+          placeholder="vd: student@vanlanguni.vn"
+          value={String(values.email ?? "")}
+          onChange={(event) => onChange("email", event.target.value)}
+          className={inputClass("email")}
+        />
+        {fieldError("email")}
+      </div>
+    </>
+  );
+}
+
+function ModalPortal({ children }: { children: React.ReactNode }) {
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => setIsMounted(true), []);
+
+  return isMounted ? createPortal(children, document.body) : null;
+}
+
+function StudentsManagementContent() {
+  const { user } = useAuth();
+  const { lang, t } = useLanguage();
+  const [students, setStudents] = useState<any[]>([]);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedCohort, setSelectedCohort] = useState<string>("ALL");
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [qrStudent, setQrStudent] = useState<any | null>(null);
+  const [sendQrOnAdd, setSendQrOnAdd] = useState(true);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  // Form states
+  const [studentCode, setStudentCode] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [className, setClassName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [addFieldErrors, setAddFieldErrors] = useState<StudentInputErrors>({});
+  const [addFormError, setAddFormError] = useState("");
+
+  // Edit states
+  const [editingStudent, setEditingStudent] = useState<any | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editStudentCode, setEditStudentCode] = useState("");
+  const [editClassName, setEditClassName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editFieldErrors, setEditFieldErrors] = useState<StudentInputErrors>({});
+  const [editFormError, setEditFormError] = useState("");
+
+  const openAddModal = () => {
+    setAddFieldErrors({});
+    setAddFormError("");
+    setShowAddModal(true);
+  };
+
+  const closeAddModal = () => {
+    setShowAddModal(false);
+    setAddFieldErrors({});
+    setAddFormError("");
+  };
+
+  const closeEditModal = () => {
+    setEditingStudent(null);
+    setEditFieldErrors({});
+    setEditFormError("");
+  };
+
+  const updateAddField = (field: StudentInputField, value: string) => {
+    if (field === "studentCode") setStudentCode(value);
+    if (field === "fullName") setFullName(value);
+    if (field === "className") setClassName(value);
+    if (field === "phone") setPhone(value);
+    if (field === "email") setEmail(value);
+    setAddFieldErrors((previous) => {
+      if (!previous[field]) return previous;
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const updateEditField = (field: StudentInputField, value: string) => {
+    if (field === "studentCode") setEditStudentCode(value);
+    if (field === "fullName") setEditFullName(value);
+    if (field === "className") setEditClassName(value);
+    if (field === "phone") setEditPhone(value);
+    if (field === "email") setEditEmail(value);
+    setEditFieldErrors((previous) => {
+      if (!previous[field]) return previous;
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const openEditModal = (sv: any) => {
+    setEditFieldErrors({});
+    setEditFormError("");
+    setEditingStudent(sv);
+    setEditFullName(sv.fullName || "");
+    setEditStudentCode(sv.studentCode);
+    setEditClassName(sv.className || "");
+    setEditEmail(sv.email || "");
+    setEditPhone(sv.phone || "");
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+    const values = {
+      studentCode: editStudentCode,
+      fullName: editFullName,
+      className: editClassName,
+      email: editEmail,
+      phone: editPhone,
+    };
+    const validationErrors = validateStudentInput(values, "edit", lang);
+    if (Object.keys(validationErrors).length > 0) {
+      setEditFieldErrors(validationErrors);
+      setEditFormError("");
+      focusFirstStudentField("edit", validationErrors);
+      return;
+    }
+
+    setEditFieldErrors({});
+    setEditFormError("");
+    setIsSavingEdit(true);
+    try {
+      const res = await fetch(getAssetPath("/api/students"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "Accept-Language": lang },
+        body: JSON.stringify({
+          id: editingStudent.id,
+          ...values,
+        }),
+      });
+      const { data, status } = await readJsonSafe(res);
+      if (res.ok && data?.success) {
+        setActionMessage(`${t.students.updated} ${editFullName}`);
+        setTimeout(() => setActionMessage(null), 4000);
+        closeEditModal();
+        loadStudents();
+      } else {
+        applyStudentResponseError(data, status, "edit", setEditFieldErrors, setEditFormError, t.students);
+      }
+    } catch {
+      setEditFormError(t.students.networkError);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const loadStudents = async () => {
+    try {
+      const res = await fetch(getAssetPath("/api/students"));
+      const json = await res.json();
+      if (json.success) {
+        setStudents(json.students || []);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    loadStudents();
+  }, []);
+
+  useEffect(() => {
+    setModalRoot(document.body);
+  }, []);
+
+  const handleAddStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const values = { studentCode, fullName, className, email, phone };
+    const validationErrors = validateStudentInput(values, "create", lang);
+    if (Object.keys(validationErrors).length > 0) {
+      setAddFieldErrors(validationErrors);
+      setAddFormError("");
+      focusFirstStudentField("add", validationErrors);
+      return;
+    }
+
+    setAddFieldErrors({});
+    setAddFormError("");
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(getAssetPath("/api/students"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
+          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
+          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+        },
+        body: JSON.stringify({
+          studentCode,
+          fullName,
+          className,
+          email,
+          phone,
+          sendQrEmail: sendQrOnAdd,
+          ttlDays: 90,
+        }),
+      });
+      const { data, status } = await readJsonSafe(res);
+      if (res.ok && data?.success) {
+        setActionMessage(`${t.students.added} ${fullName}`);
+        setTimeout(() => setActionMessage(null), 5000);
+        closeAddModal();
+        setStudentCode("");
+        setFullName("");
+        setClassName("");
+        setEmail("");
+        setPhone("");
+        loadStudents();
+      } else {
+        applyStudentResponseError(data, status, "add", setAddFieldErrors, setAddFormError, t.students);
+      }
+    } catch {
+      setAddFormError(t.students.networkError);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteStudent = async (id: string, name: string) => {
+    if (!confirm(`${t.students.deleteConfirm} "${name}"?`)) return;
+    try {
+      const res = await fetch(getAssetPath("/api/students"), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActionMessage(`${t.students.deleted} ${name}`);
+        setTimeout(() => setActionMessage(null), 3000);
+        loadStudents();
+      }
+    } catch (e) {
+      alert(lang === "en" ? "Unable to delete the student." : "Lỗi khi xóa");
+    }
+  };
+
+  const COHORT_TABS = [
+    { key: "ALL", label: t.students.all },
+    ...["K27", "K28", "K29", "K30", "K31", "K32"].map((key) => ({
+      key,
+      label: `${t.students.cohort} ${key}`,
+    })),
+    { key: "OTHER", label: t.students.guest },
+  ];
+
+  const getCohortBadgeStyle = (cohort: string) => {
+    switch (cohort) {
+      case "K27":
+        return "bg-blue-50 text-blue-700 border-blue-200";
+      case "K28":
+        return "bg-indigo-50 text-indigo-700 border-indigo-200";
+      case "K29":
+        return "bg-sky-50 text-sky-700 border-sky-200";
+      case "K30":
+        return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      case "K31":
+        return "bg-amber-50 text-amber-700 border-amber-200";
+      case "K32":
+        return "bg-rose-50 text-rose-700 border-rose-200";
+      default:
+        return "bg-gray-100 text-gray-700 border-gray-200";
+    }
+  };
+
+  const filteredStudents = students.filter((sv) => {
+    const matchesSearch =
+      (sv.fullName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      sv.studentCode.includes(searchTerm) ||
+      (sv.className && sv.className.toLowerCase().includes(searchTerm.toLowerCase()));
+
+    if (!matchesSearch) return false;
+
+    if (selectedCohort === "ALL") return true;
+    const cohort = extractCohort(sv.className, sv.studentCode);
+    return cohort === selectedCohort;
+  });
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] text-gray-900 font-sans p-4 sm:p-6">
+      <div className="max-w-7xl mx-auto space-y-5">
+        {/* HEADER */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-5">
+          <div className="flex items-center gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <Users className="h-6 w-6 text-rose-500" />
+                {t.students.title}
+              </h1>
+              <p className="text-xs text-gray-500">
+                {t.students.subtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              onClick={() => setShowImportModal(true)}
+              className="px-4 py-2 bg-white hover:bg-gray-50 text-gray-800 border border-gray-200 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              {t.students.importBtn}
+            </button>
+            <button
+              onClick={openAddModal}
+              className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition"
+            >
+              <UserPlus className="h-4 w-4" />
+              {t.students.addBtn}
+            </button>
+          </div>
+        </header>
+
+        {/* THÔNG BÁO HÀNH ĐỘNG */}
+        {actionMessage && (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-900 flex items-center gap-2 shadow-xs">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{actionMessage}</span>
+          </div>
+        )}
+
+        {/* BỘ LỌC TÌM KIẾM VÀ DANH SÁCH KHÓA */}
+        <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              placeholder={t.students.searchPlaceholder}
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2 text-xs text-gray-800 placeholder-gray-400 focus:outline-none focus:border-rose-400 transition"
+            />
+          </div>
+
+          {/* LIST DROPDOWN LỌC THEO KHÓA */}
+          <div className="w-full sm:w-auto">
+            <select
+              value={selectedCohort}
+              onChange={(e) => setSelectedCohort(e.target.value)}
+              className="w-full sm:w-48 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-700 font-medium focus:outline-none focus:border-rose-400 transition cursor-pointer"
+            >
+              <option value="ALL">{t.students.allCohorts}</option>
+              <option value="K27">{lang === "en" ? "Cohort K27" : "Khóa K27"}</option>
+              <option value="K28">{lang === "en" ? "Cohort K28" : "Khóa K28"}</option>
+              <option value="K29">{lang === "en" ? "Cohort K29" : "Khóa K29"}</option>
+              <option value="K30">{lang === "en" ? "Cohort K30" : "Khóa K30"}</option>
+              <option value="K31">{lang === "en" ? "Cohort K31" : "Khóa K31"}</option>
+              <option value="K32">{lang === "en" ? "Cohort K32" : "Khóa K32"}</option>
+              <option value="OTHER">{t.students.other}</option>
+            </select>
+          </div>
+        </div>
+
+        {/* BẢNG DANH SÁCH SINH VIÊN */}
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-gray-700">
+              <thead className="bg-gray-50 text-gray-400 uppercase text-[10px] font-semibold tracking-wider border-b border-gray-100">
+                <tr>
+                  <th className="py-3 px-4">{t.students.rowNumber}</th>
+                  <th className="py-3 px-4">{t.students.nameColumn}</th>
+                  <th className="py-3 px-4">{t.students.typeColumn}</th>
+                  <th className="py-3 px-4">{t.students.qrStatus}</th>
+                  <th className="py-3 px-4">{t.students.contact}</th>
+                  <th className="py-3 px-4 text-right">{t.students.actions}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {filteredStudents.length > 0 ? (
+                  filteredStudents.map((sv, idx) => {
+                    const cohort = extractCohort(sv.className, sv.studentCode);
+                    const isAutoGenerated =
+                      (sv.fullName || "").includes("Sinh viên ") ||
+                      (sv.fullName || "").includes("Khách vãng lai") ||
+                      (sv.fullName || "").includes(`(${sv.studentCode})`);
+                    const hasPhone = Boolean(sv.phone && sv.phone.trim());
+
+                    return (
+                      <tr key={sv.id} className="hover:bg-gray-50/80 transition">
+                        <td className="py-3.5 px-4 text-gray-400 font-mono">{idx + 1}</td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-gray-900">{sv.fullName || t.students.noName}</span>
+                            {isAutoGenerated && (
+                              <button
+                                onClick={() => openEditModal(sv)}
+                                className="px-1.5 py-0.5 rounded text-[9px] bg-rose-50 text-rose-600 border border-rose-200 font-medium hover:bg-rose-100 cursor-pointer"
+                                title={t.students.editGeneratedName}
+                              >
+                                {t.students.generatedName}
+                              </button>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-gray-400 font-mono">{sv.studentCode}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {sv.className ? (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-md font-semibold text-[11px] border ${getCohortBadgeStyle(
+                                cohort
+                              )}`}
+                            >
+                              {sv.className}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 italic text-[11px]">-</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
+                              sv.qrSentAt
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-700 border-amber-200"
+                            }`}
+                          >
+                            {sv.qrSentAt ? t.students.qrSent : t.students.qrNotSent}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 space-y-1">
+                          {sv.email && (
+                            <div className="flex items-center gap-1.5 text-gray-500 text-[11px]">
+                              <Mail className="h-3 w-3 text-gray-400 shrink-0" />
+                              <span className="truncate max-w-[190px]">{sv.email}</span>
+                            </div>
+                          )}
+                          {hasPhone ? (
+                            <div className="flex items-center gap-1.5 text-gray-600 font-mono text-[11px]">
+                              <Phone className="h-3 w-3 text-emerald-600 shrink-0" />
+                              <span>{sv.phone}</span>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => openEditModal(sv)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[10px] font-medium transition cursor-pointer"
+                              title={t.students.addPhone}
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 text-amber-600" />
+                              <span>{t.students.missingPhone}</span>
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            onClick={() => setQrStudent(sv)}
+                            className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 transition"
+                            title={t.students.qrCardActions}
+                          >
+                            <QrCode className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => openEditModal(sv)}
+                            className="p-1.5 bg-gray-50 hover:bg-rose-50 text-gray-600 hover:text-rose-600 rounded-lg border border-gray-200 transition"
+                            title={t.students.editInfo}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteStudent(sv.id, sv.fullName || t.students.noName)}
+                            className="p-1.5 bg-gray-50 hover:bg-rose-50 text-gray-400 hover:text-rose-600 rounded-lg border border-gray-200 transition"
+                            title={t.students.delete}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-400">
+                      {t.students.noResults}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* MODAL THÊM MỚI */}
+        {showAddModal && (
+          <ModalPortal>
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 relative animate-in fade-in zoom-in-95">
+              <button
+                onClick={closeAddModal}
+                className="absolute top-4 right-4 text-gray-400 hover:text-gray-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <h3 className="text-base font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <UserPlus className="h-5 w-5 text-rose-500" />
+                {t.students.add}
+              </h3>
+
+              <form noValidate onSubmit={handleAddStudent} className="space-y-3.5 text-xs">
+                {addFormError && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{addFormError}</div>}
+                <StudentFormFields
+                  prefix="add"
+                  values={{ studentCode, fullName, className, phone, email }}
+                  errors={addFieldErrors}
+                  onChange={updateAddField}
+                  studentCodeHint={t.students.studentCodeHint}
+                  showClassQuickPicks
+                />
+                <label className="flex items-center gap-2 pt-1 text-gray-700 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendQrOnAdd}
+                    onChange={(e) => setSendQrOnAdd(e.target.checked)}
+                    className="rounded border-gray-300 text-rose-600 focus:ring-rose-500"
+                  />
+                  <span>{t.students.autoQr}</span>
+                </label>
+
+                <div className="flex justify-end gap-2.5 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={closeAddModal}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-medium"
+                  >
+                    {t.students.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-semibold shadow-xs disabled:opacity-50"
+                  >
+                    {isSubmitting ? t.students.saving : t.students.save}
+                  </button>
+                </div>
+              </form>
+            </div>
+            </div>
+          </ModalPortal>
+        )}
+
+        {/* MODAL CHỈNH SỬA SINH VIÊN */}
+        {editingStudent && (
+          <ModalPortal>
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 relative animate-in fade-in zoom-in-95">
+              <button
+                onClick={closeEditModal}
+                className="absolute top-4 right-4 text-gray-400 hover:text-gray-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <h3 className="text-base font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <Pencil className="h-5 w-5 text-rose-500" />
+                {t.students.editTitle}
+              </h3>
+
+              <form noValidate onSubmit={handleSaveEdit} className="space-y-3.5 text-xs">
+                {editFormError && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{editFormError}</div>}
+                <StudentFormFields
+                  prefix="edit"
+                  values={{ studentCode: editStudentCode, fullName: editFullName, className: editClassName, phone: editPhone, email: editEmail }}
+                  errors={editFieldErrors}
+                  onChange={updateEditField}
+                  studentCodeHint={t.students.editCodeHint}
+                  showClassQuickPicks
+                />
+                <div className="flex justify-end gap-2.5 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={closeEditModal}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-medium"
+                  >
+                    {t.students.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-semibold shadow-xs disabled:opacity-50"
+                  >
+                    {isSavingEdit ? t.students.saving : t.students.saveChanges}
+                  </button>
+                </div>
+              </form>
+            </div>
+            </div>
+          </ModalPortal>
+        )}
+
+        {qrStudent && (
+          <ModalPortal>
+            <StudentQrModal
+              student={qrStudent}
+              userId={user?.id}
+              userEmail={user?.email}
+              username={user?.username}
+              onClose={() => setQrStudent(null)}
+              onUpdated={loadStudents}
+            />
+          </ModalPortal>
+        )}
+
+        {showImportModal && (
+          <ModalPortal>
+            <StudentBulkImportModal
+              userId={user?.id}
+              userEmail={user?.email}
+              username={user?.username}
+              onClose={() => setShowImportModal(false)}
+              onImported={loadStudents}
+            />
+          </ModalPortal>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function StudentsManagementPageView() {
+  return (
+    <ProtectedRoute allowedRoles={["ADMIN", "LECTURER"]}>
+      <StudentsManagementContent />
+    </ProtectedRoute>
+  );
+}

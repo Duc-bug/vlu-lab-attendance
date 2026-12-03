@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --foreground-rgb: 17, 24, 39;
+  --background-start-rgb: 249, 250, 251;
+  --background-end-rgb: 243, 244, 246;
+}
+
+body {
+  color: rgb(var(--foreground-rgb));
+  background: #f9fafb;
+  min-height: 100vh;
+}
+
+/* Custom print media styles for A4 label stickers */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  @page {
+    margin: 10mm;
+    size: A4 portrait;
+  }
+}
+
+/* Html5Qrcode video container polish */
+#interactive-webcam-reader {
+  border: none !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+#interactive-webcam-reader video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+}
+
+#interactive-webcam-reader__scan_region {
+  border: none !important;
+}
+
+/* Dark theme support toggled from Settings */
+@media screen {
+  html[data-theme="dark"] {
+    filter: invert(0.92) hue-rotate(180deg);
+    background: #111827;
+  }
+
+  html[data-theme="dark"] img,
+  html[data-theme="dark"] video,
+  html[data-theme="dark"] canvas {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}
+
+.vlu-logo-dark {
+  display: none;
+}
+
+html[data-theme="dark"] .vlu-logo-light {
+  display: none;
+}
+
+html[data-theme="dark"] .vlu-logo-dark {
+  display: block;
+}

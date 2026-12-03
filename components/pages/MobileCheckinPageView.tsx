@@ -1,0 +1,323 @@
+"use client";
+
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { soundFX } from "@/lib/audio";
+import {
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  Home,
+  MapPin,
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { useLanguage } from "@/lib/language-context";
+import { getAssetPath } from "@/lib/asset-path";
+
+function MobileCheckinContent() {
+  const searchParams = useSearchParams();
+  const token = searchParams.get("token");
+  const { user } = useAuth();
+  const { lang } = useLanguage();
+
+  const [studentCode, setStudentCode] = useState<string>("");
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [submitPhase, setSubmitPhase] = useState<"idle" | "gps" | "verify">("idle");
+  const [result, setResult] = useState<any>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [deviceId, setDeviceId] = useState<string>("");
+
+  useEffect(() => {
+    try {
+      let devId = localStorage.getItem("vlu_device_id");
+      if (!devId) {
+        devId = "DEV-" + Math.random().toString(36).substring(2, 10).toUpperCase() + "-" + Date.now().toString(36).toUpperCase();
+        localStorage.setItem("vlu_device_id", devId);
+      }
+      setDeviceId(devId);
+
+      if (user?.studentCode) {
+        setStudentCode(user.studentCode);
+      } else {
+        const savedCode = localStorage.getItem("vlu_saved_student_code");
+        if (savedCode) setStudentCode(savedCode);
+      }
+    } catch {}
+  }, [user]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = studentCode.trim();
+    if (!cleanCode) {
+      setErrorMsg(lang === "en" ? "Please enter your Student ID." : "Vui lòng nhập Mã số sinh viên (MSSV).");
+      return;
+    }
+
+    if (!token) {
+      setErrorMsg(
+        lang === "en"
+          ? "Invalid QR session. Please scan the QR code on the Lab screen again."
+          : "Không tìm thấy mã phiên QR hợp lệ. Vui lòng quét lại mã QR trên màn hình phòng Lab."
+      );
+      return;
+    }
+
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      soundFX.playWarning();
+      setErrorMsg(
+        lang === "en"
+          ? "Browser requires HTTPS to request GPS permission. Please open via the HTTPS link."
+          : "Trình duyệt yêu cầu kết nối HTTPS để bật định vị GPS. Vui lòng truy cập qua link HTTPS của hệ thống."
+      );
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      soundFX.playWarning();
+      setErrorMsg(
+        lang === "en"
+          ? "Your browser does not support GPS location."
+          : "Trình duyệt của bạn không hỗ trợ định vị GPS."
+      );
+      return;
+    }
+
+    setIsSubmitting(true);
+    setSubmitPhase("gps");
+    setErrorMsg(null);
+    setResult(null);
+
+    if (rememberMe) {
+      try {
+        localStorage.setItem("vlu_saved_student_code", cleanCode);
+      } catch {}
+    }
+
+    try {
+      const coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+          (err) => reject(err),
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+      });
+
+      setSubmitPhase("verify");
+
+      const res = await fetch(getAssetPath("/api/qr/verify"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept-Language": lang },
+        body: JSON.stringify({
+          token,
+          studentCode: cleanCode,
+          deviceId,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          clientNote: "Mobile Browser Check-in",
+        }),
+      });
+
+      const data = await res.json();
+      if (!data.success) {
+        soundFX.playWarning();
+        setErrorMsg(data.message || (lang === "en" ? "Verification failed." : "Xác thực điểm danh thất bại."));
+        return;
+      }
+
+      if (data.action === "CHECK_IN") soundFX.playCheckIn();
+      else soundFX.playCheckOut();
+
+      setResult(data);
+    } catch (err: any) {
+      soundFX.playWarning();
+      if (err && typeof err.code === "number") {
+        if (err.code === 1) {
+          setErrorMsg(
+            lang === "en"
+              ? "GPS permission was denied. Please allow location access in your browser settings and try again."
+              : "Bạn đã từ chối quyền định vị GPS. Vui lòng cho phép truy cập vị trí trong trình duyệt rồi bấm lại."
+          );
+        } else if (err.code === 3) {
+          setErrorMsg(
+            lang === "en"
+              ? "GPS request timed out. Please turn on Location Services and try again."
+              : "Hết thời gian lấy vị trí GPS. Vui lòng bật Dịch vụ định vị trên điện thoại và thử lại."
+          );
+        } else {
+          setErrorMsg(
+            lang === "en"
+              ? "Unable to determine your GPS location. Please try again."
+              : "Không thể xác định tọa độ GPS hiện tại. Vui lòng thử lại."
+          );
+        }
+      } else {
+        setErrorMsg(lang === "en" ? "Unable to connect to the server." : "Không thể kết nối đến máy chủ. Vui lòng thử lại.");
+      }
+    } finally {
+      setIsSubmitting(false);
+      setSubmitPhase("idle");
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col items-center justify-center p-4 font-sans">
+      <div className="w-full max-w-md space-y-4">
+        {/* HEADER */}
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-red-700">
+              {lang === "en" ? "Van Lang University • FIT" : "Khoa CNTT • Đại học Văn Lang"}
+            </p>
+            <h1 className="text-xl font-bold text-slate-900 mt-0.5">
+              {lang === "en" ? "Lab Shift Check-in" : "Điểm danh trực phòng Lab"}
+            </h1>
+          </div>
+          <Link
+            href="/"
+            className="p-2 rounded-xl bg-white border border-gray-200 text-slate-500 hover:text-slate-900 transition"
+            title={lang === "en" ? "Home" : "Trang chủ"}
+          >
+            <Home className="h-4 w-4" />
+          </Link>
+        </div>
+
+        {/* CARD CHÍNH */}
+        <div className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6 shadow-xs">
+          {result ? (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-sm">
+                    {result.action === "CHECK_IN"
+                      ? (lang === "en" ? "Check-in successful" : "Check-in thành công")
+                      : (lang === "en" ? "Check-out successful" : "Check-out thành công")}
+                  </div>
+                  <p className="text-xs text-emerald-800 mt-0.5">{result.message}</p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-xs">
+                <div className="flex justify-between px-3.5 py-2.5">
+                  <span className="text-slate-500">{lang === "en" ? "Student" : "Sinh viên"}</span>
+                  <span className="font-semibold text-slate-900">{result.data.studentName}</span>
+                </div>
+                <div className="flex justify-between px-3.5 py-2.5">
+                  <span className="text-slate-500">{lang === "en" ? "Student ID" : "MSSV"}</span>
+                  <span className="font-mono font-semibold text-slate-900">{result.data.studentCode}</span>
+                </div>
+                <div className="flex justify-between px-3.5 py-2.5">
+                  <span className="text-slate-500">{lang === "en" ? "Check-in time" : "Giờ vào"}</span>
+                  <span className="font-mono font-semibold text-emerald-700">
+                    {new Date(result.data.checkInTime).toLocaleTimeString(lang === "en" ? "en-US" : "vi-VN")}
+                  </span>
+                </div>
+                {result.data.checkOutTime && (
+                  <div className="flex justify-between px-3.5 py-2.5">
+                    <span className="text-slate-500">{lang === "en" ? "Check-out time" : "Giờ ra"}</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {new Date(result.data.checkOutTime).toLocaleTimeString(lang === "en" ? "en-US" : "vi-VN")}
+                    </span>
+                  </div>
+                )}
+                {result.data.durationText && (
+                  <div className="flex justify-between px-3.5 py-2.5">
+                    <span className="text-slate-500">{lang === "en" ? "Duration" : "Thời lượng"}</span>
+                    <span className="font-semibold text-slate-900">{result.data.durationText}</span>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setResult(null)}
+                className="w-full py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-slate-800 font-semibold text-xs transition cursor-pointer"
+              >
+                {lang === "en" ? "Done" : "Hoàn tất"}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {errorMsg && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-xs flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                  {lang === "en" ? "Student ID *" : "Mã số sinh viên (MSSV) *"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={studentCode}
+                  onChange={(e) => setStudentCode(e.target.value)}
+                  placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập MSSV (VD: 2373401010100)"}
+                  className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-sm font-mono font-semibold text-slate-900 placeholder:text-gray-400 placeholder:font-sans placeholder:font-normal outline-none transition"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="w-4 h-4 rounded accent-red-700 border-gray-300"
+                />
+                <span>{lang === "en" ? "Remember Student ID on this device" : "Ghi nhớ MSSV cho các ca trực sau"}</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-3.5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <MapPin className="h-4 w-4" />
+                )}
+                <span>
+                  {submitPhase === "gps"
+                    ? (lang === "en" ? "Checking GPS location..." : "Đang xác thực vị trí GPS...")
+                    : submitPhase === "verify"
+                    ? (lang === "en" ? "Confirming..." : "Đang xác nhận...")
+                    : (lang === "en" ? "Confirm attendance" : "Xác nhận điểm danh")}
+                </span>
+              </button>
+
+              <p className="text-[11px] text-slate-400 text-center">
+                {lang === "en"
+                  ? "GPS is checked once within Van Lang University (300m) and is not stored."
+                  : "Hệ thống sẽ yêu cầu quyền GPS để xác thực trong khuôn viên ĐH Văn Lang (300m) và không lưu tọa độ."}
+              </p>
+            </form>
+          )}
+        </div>
+
+        <p className="text-center text-[11px] text-slate-400">
+          Khoa Công nghệ Thông tin • Trường Đại học Văn Lang
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export default function MobileCheckinPageView() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center text-xs text-slate-500">
+          Đang tải...
+        </div>
+      }
+    >
+      <MobileCheckinContent />
+    </Suspense>
+  );
+}

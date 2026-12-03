@@ -1,0 +1,168 @@
+// Prisma Schema for VLU Lab Duty & Barcode Attendance System (Phiên bản FITLAB Cloud)
+// Trường Đại học Văn Lang - Khoa Công nghệ Thông tin
+// Hệ quản trị cơ sở dữ liệu: PostgreSQL (Cục bộ FITLAB hoặc Cloud)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------- MODELS ----------------------
+
+// 1. User: Tài khoản Đăng nhập Quản lý (Chỉ dành cho Giảng viên & Quản trị viên)
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique // Mã GV hoặc tên tài khoản quản trị (vd: "GV001", "admin")
+  fullName     String   // Họ tên Giảng viên / Quản trị viên
+  email        String   @unique // Email liên hệ Văn Lang (vd: "admin@vlu.edu.vn", "gv@vanlanguni.vn")
+  passwordHash String
+  phone        String?
+  role         String   @default("LECTURER") // ADMIN (Quản trị viên), LECTURER (Giảng viên / Quản lý ca), PENDING (Chờ duyệt)
+  isActive     Boolean  @default(true) // true: Đang hoạt động, false: Đã khóa (hoặc Chờ duyệt nếu role là PENDING)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// 2. Student: Danh mục người tham gia phòng Lab (Sinh viên, Giảng viên, Khách ngoài - Quẹt mã vạch/QR cá nhân, không cần tài khoản đăng nhập)
+model Student {
+  id          String   @id @default(uuid())
+  studentCode String   @unique // MSSV / Mã định danh - Mã vạch Code 128 trên thẻ sinh viên / thẻ khách
+  fullName    String
+  email       String?  // Email liên hệ Văn Lang (để nhận thông báo / thẻ QR cá nhân)
+  phone       String?
+  className   String?  // Lớp / Đơn vị công tác (vd: "K29CNTT16", "Khoa CNTT", "Khách ngoài")
+  qrVersion   Int      @default(1) // Phiên bản QR cá nhân (tăng để thu hồi QR cũ nếu bị lộ)
+  qrSentAt    DateTime? // Thời điểm gửi QR qua Email gần nhất
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  dutySchedules     DutySchedule[]
+  reportedIncidents EquipmentIncident[]
+
+  @@index([studentCode])
+}
+
+// 3. LabRoom: Phòng máy thực hành thực tế tại VLU
+model LabRoom {
+  id        String   @id @default(uuid())
+  labCode   String   @unique // VD: "LAB-CS3-G801"
+  labName   String   // VD: "Phòng Lab Mạng máy tính & An ninh mạng 8.01"
+  building  String   // VD: "Cơ sở 3 - Tòa nhà G, Tầng 8"
+  capacity  Int      @default(45) // Số lượng máy tính trạm thực tế
+  allowedIp String?  // Dải IP tĩnh của phòng Lab
+  status    String   @default("ACTIVE") // ACTIVE, MAINTENANCE
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  dutySchedules DutySchedule[]
+  equipments    LabEquipment[]
+}
+
+// 4. Shift: Khung ca trực chính thức theo quy định VLU
+model Shift {
+  id                 String   @id @default(uuid())
+  shiftName          String   // "Ca Sáng (08:00 - 12:00)", "Ca Chiều (13:00 - 17:00)"
+  startTime          String   // "08:00"
+  endTime            String   // "12:00" hoặc "17:00"
+  gracePeriodMinutes Int      @default(15) // Cho phép trễ tối đa 15 phút
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  dutySchedules DutySchedule[]
+}
+
+// 5. DutySchedule: Lịch phân công ca trực của sinh viên
+model DutySchedule {
+  id             String   @id @default(uuid())
+  studentId      String
+  labId          String
+  shiftId        String
+  dutyDate       DateTime // Ngày trực
+  scheduleStatus String   @default("PENDING") // PENDING, APPROVED, REJECTED, COMPLETED, ABSENT
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  student       Student             @relation(fields: [studentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  labRoom       LabRoom             @relation(fields: [labId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  shift         Shift               @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attendanceLog AttendanceLog?
+  incidents     EquipmentIncident[]
+
+  @@index([studentId])
+  @@index([dutyDate])
+}
+
+// 6. AttendanceLog: Nhật ký quét Barcode Điểm danh Check-in / Check-out
+model AttendanceLog {
+  id               String    @id @default(uuid())
+  scheduleId       String    @unique
+  scannedBarcode   String    // Chuỗi mã vạch quét được từ thẻ SV
+  checkInTime      DateTime?
+  checkOutTime     DateTime?
+  scanMethod       String    @default("USB_SCANNER") // USB_SCANNER, WEBCAM, DYNAMIC_QR
+  checkInSnapshot  String?   // Ảnh Base64 JPEG lúc check-in
+  checkOutSnapshot String?   // Ảnh Base64 JPEG lúc check-out
+  clientIp         String?   // IP máy trạm thực hiện quét
+  attendanceStatus String    @default("ON_TIME") // ON_TIME, LATE, EARLY_LEAVE, MISSING_CHECKOUT
+  totalHours       Float     @default(0) // Số giờ trực thực tế: (checkOut - checkIn) / 3600
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  dutySchedule DutySchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+}
+
+// 7. LabEquipment & EquipmentIncident: Quản lý thiết bị máy trạm & Báo hỏng Barcode
+model LabEquipment {
+  id               String   @id @default(uuid())
+  equipmentBarcode String   @unique // Mã Barcode in trên tem máy: "EQ-LAB801-PC01"
+  equipmentName    String   // Tên máy: "Máy trạm PC 01 - Phòng Lab 8.01"
+  category         String   @default("PC") // PC, MONITOR, PROJECTOR, AIR_CONDITIONER, NETWORK, PERIPHERAL
+  labId            String
+  status           String   @default("GOOD") // GOOD, BROKEN, REPAIRING
+  specifications   String?  // Cấu hình chi tiết máy trạm thật VLU
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  labRoom   LabRoom             @relation(fields: [labId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  incidents EquipmentIncident[]
+
+  @@index([equipmentBarcode])
+}
+
+model EquipmentIncident {
+  id                  String    @id @default(uuid())
+  equipmentId         String
+  reportedByStudentId String?
+  scheduleId          String?
+  title               String
+  description         String
+  severity            String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  incidentStatus      String    @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED
+  createdAt           DateTime  @default(now())
+  resolvedAt          DateTime?
+
+  equipment  LabEquipment  @relation(fields: [equipmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reportedBy Student?      @relation(fields: [reportedByStudentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  schedule   DutySchedule? @relation(fields: [scheduleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+// 8. AuditLog: Nhật ký thao tác quản trị (chống gian lận & đối soát)
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String?
+  actorName String
+  actorRole String
+  action    String
+  target    String
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+}
