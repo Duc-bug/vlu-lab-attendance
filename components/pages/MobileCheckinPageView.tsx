@@ -162,7 +162,7 @@ function MobileCheckinContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col items-center justify-center p-4 font-sans">
+    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col items-center justify-center px-4 py-6 font-sans overflow-x-hidden">
       <div className="w-full max-w-md space-y-4">
         {/* HEADER */}
         <div className="flex items-center justify-between">
@@ -254,11 +254,10 @@ function MobileCheckinContent() {
                 <input
                   type="text"
                   required
-                  autoFocus
                   value={studentCode}
                   onChange={(e) => setStudentCode(e.target.value)}
                   placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập MSSV (VD: 2373401010100)"}
-                  className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-sm font-mono font-semibold text-slate-900 placeholder:text-gray-400 placeholder:font-sans placeholder:font-normal outline-none transition"
+                  className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-base font-mono font-semibold text-slate-900 placeholder:text-gray-400 placeholder:font-sans placeholder:font-normal outline-none transition"
                 />
               </div>
 

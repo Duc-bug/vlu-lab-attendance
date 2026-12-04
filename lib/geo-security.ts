@@ -6,7 +6,7 @@
 
 // Tọa độ chuẩn của Tòa A - Cơ sở chính Đại học Văn Lang (CS3)
 export const VLU_MAIN_CAMPUS_COORDS = {
-  name: "Trường Đại học Văn Lang - Cơ sở chính (Tòa A, Phòng 5.18)",
+  name: "Trường Đại học Văn Lang - Cơ sở chính",
   address: "69/68 Đặng Thùy Trâm, Phường 13, Bình Thạnh, TP. Hồ Chí Minh",
   latitude: 10.82754,
   longitude: 106.70003,

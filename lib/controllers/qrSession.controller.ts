@@ -37,8 +37,11 @@ export async function handleQrSession(req: NextRequest) {
     const { token, payload } = generateQrSessionToken(labCode, 30);
 
     // Xác định URL đầy đủ để điện thoại quét mã QR mở trực tiếp
+    const reqUrl = new URL(req.url);
     const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "localhost:3000";
-    const proto = req.headers.get("x-forwarded-proto") || "http";
+    const proto =
+      req.headers.get("x-forwarded-proto") ||
+      (reqUrl.protocol ? reqUrl.protocol.replace(":", "") : "http");
     const basePath = (process.env.BASE_PATH || "").replace(/\/$/, "");
 
     // Nếu đang chạy bằng localhost hoặc 127.0.0.1, tự động thay bằng IP mạng LAN thật của máy tính
@@ -65,7 +68,7 @@ export async function handleQrSession(req: NextRequest) {
       expiresAt: payload.expiresAt,
       ttl: 20, // Chu kỳ đổi mã trên màn hình: 20 giây
       labCode,
-      labName: "Phòng 5.18 - Lầu 5, Tòa A (Cơ sở chính)",
+      labName: "Khoa Công nghệ Thông tin - Đại học Văn Lang",
     });
   } catch (error: any) {
     console.error("Lỗi sinh QR Session:", error);
