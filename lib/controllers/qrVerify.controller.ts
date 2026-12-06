@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyQrSessionToken } from "@/lib/qr-security";
 import { verifyVluLocation } from "@/lib/geo-security";
+import { parseVluStudentInfo } from "@/lib/vlu-student-helper";
 import {
   classifyOpenSession,
   formatCooldownWait,
@@ -50,11 +51,11 @@ export async function handleQrVerify(req: NextRequest) {
   const localTime = (date: Date) => date.toLocaleTimeString(isEnglish ? "en-US" : "vi-VN");
   try {
     const body = await req.json();
-    const { token, studentCode, clientNote, latitude, longitude, deviceId } = body;
+    const { token, studentCode, fullName, clientNote, latitude, longitude, deviceId } = body;
 
     if (!token || !studentCode) {
       return NextResponse.json(
-        { success: false, message: isEnglish ? "QR token and student ID are required." : "Thiếu mã xác thực QR hoặc Mã số sinh viên!" },
+        { success: false, message: isEnglish ? "QR token and ID code are required." : "Thiếu mã xác thực QR hoặc mã định danh!" },
         { status: 400 }
       );
     }
@@ -94,18 +95,62 @@ export async function handleQrVerify(req: NextRequest) {
     const cleanStudentCode = studentCode.trim();
     const { labCode } = verification.payload;
 
-    const student = await prisma.student.findFirst({
+    let student = await prisma.student.findFirst({
       where: { studentCode: cleanStudentCode },
     });
 
     if (!student) {
+      const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
+      if (!cleanFullName) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "STUDENT_NOT_FOUND",
+            requiresRegistration: true,
+            message: isEnglish
+              ? `ID "${cleanStudentCode}" is not in the directory yet. Please enter your full name to register and check in.`
+              : `Mã "${cleanStudentCode}" chưa có trong danh sách. Vui lòng nhập Họ và tên bên dưới để tạo hồ sơ tạm và điểm danh.`,
+          },
+          { status: 404 }
+        );
+      }
+
+      if (cleanFullName.length < 2 || cleanFullName.length > 100) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "INVALID_FULL_NAME",
+            requiresRegistration: true,
+            message: isEnglish
+              ? "Please enter a valid full name (2–100 characters)."
+              : "Vui lòng nhập Họ và tên hợp lệ (từ 2 đến 100 ký tự).",
+          },
+          { status: 400 }
+        );
+      }
+
+      const vluInfo = parseVluStudentInfo(cleanStudentCode);
+      student = await prisma.student.create({
+        data: {
+          studentCode: cleanStudentCode,
+          fullName: cleanFullName,
+          email: vluInfo.defaultEmail,
+          className: vluInfo.suggestedClass,
+          isActive: true,
+        },
+      });
+    }
+
+    if (!student.isActive) {
       return NextResponse.json(
         {
           success: false,
-          code: "STUDENT_NOT_FOUND",
-          message: isEnglish ? `Student ID "${cleanStudentCode}" was not found. Please check it and try again.` : `Không tìm thấy sinh viên với MSSV "${cleanStudentCode}" trong hệ thống! Vui lòng kiểm tra lại.`,
+          code: "ACCOUNT_INACTIVE",
+          message: isEnglish
+            ? "This participant profile is currently locked."
+            : "Hồ sơ người tham gia này đang bị khóa.",
         },
-        { status: 404 }
+        { status: 403 }
       );
     }
 
@@ -129,8 +174,8 @@ export async function handleQrVerify(req: NextRequest) {
             success: false,
             code: "DEVICE_ALREADY_USED_FOR_ANOTHER_STUDENT",
             message: isEnglish
-              ? `This device was already used by another student (${deviceUsedLog.student.fullName}, ID: ${deviceUsedLog.student.studentCode}) today. Each phone can be used for one student only.`
-              : `Thiết bị này đã được sử dụng để điểm danh cho sinh viên khác (${deviceUsedLog.student.fullName} - MSSV: ${deviceUsedLog.student.studentCode}) trong hôm nay. Mỗi điện thoại chỉ được dùng cho 1 sinh viên, không thể điểm danh hộ!`,
+              ? `This device was already used by another person (${deviceUsedLog.student.fullName}, ID: ${deviceUsedLog.student.studentCode}) today. Each phone can be used for one person only.`
+              : `Thiết bị này đã được sử dụng để điểm danh cho người khác (${deviceUsedLog.student.fullName} - Mã: ${deviceUsedLog.student.studentCode}) trong hôm nay. Mỗi điện thoại chỉ được dùng cho 1 người, không thể điểm danh hộ!`,
           },
           { status: 403 }
         );

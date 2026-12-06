@@ -284,8 +284,8 @@ export default function QrStationPageView() {
               </div>
               <p className="text-xs text-slate-500 text-center pt-1">
                 {lang === "en"
-                  ? "Open your phone camera, scan the code above, and enter your Student ID."
-                  : "Mở camera điện thoại quét mã trên màn hình và nhập MSSV để check-in / check-out."}
+                  ? "Open your phone camera, scan the code above, and enter your ID code."
+                  : "Mở camera điện thoại quét mã trên màn hình và nhập mã định danh để check-in / check-out."}
               </p>
             </div>
           </section>
@@ -308,7 +308,7 @@ export default function QrStationPageView() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-gray-100 bg-gray-50/70 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    <th className="py-3 px-4">{lang === "en" ? "Student" : "Sinh viên"}</th>
+                    <th className="py-3 px-4">{lang === "en" ? "Participant" : "Người tham gia"}</th>
                     <th className="py-3 px-4 whitespace-nowrap">{lang === "en" ? "Check-in" : "Giờ vào"}</th>
                     <th className="py-3 px-4 whitespace-nowrap">{lang === "en" ? "Check-out" : "Giờ ra"}</th>
                     <th className="py-3 px-4 whitespace-nowrap">{lang === "en" ? "Duration" : "Thời lượng"}</th>
