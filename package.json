@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@prisma/client": "^5.18.0",
+    "@vercel/analytics": "^2.0.1",
     "html5-qrcode": "^2.3.8",
     "jsbarcode": "^3.11.6",
     "lucide-react": "^0.436.0",
