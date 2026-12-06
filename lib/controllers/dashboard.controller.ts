@@ -307,7 +307,8 @@ export async function handleDashboardGet(req: NextRequest) {
           ),
           durationText: durationText,
           scanMethod: l.scanMethod,
-          snapshot: canViewSnapshots ? l.checkInSnapshot : null,
+          snapshot: canViewSnapshots ? (l.checkInSnapshot || l.checkOutSnapshot) : null,
+          checkOutSnapshot: canViewSnapshots ? l.checkOutSnapshot : null,
         };
       }),
     });
