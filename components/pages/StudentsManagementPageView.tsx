@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
+import * as XLSX from "xlsx";
+import { getLabDateKey, formatLabTime } from "@/lib/attendance-rules";
 import {
   Users,
   UserPlus,
@@ -274,6 +276,7 @@ function StudentsManagementContent() {
   const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [qrStudent, setQrStudent] = useState<any | null>(null);
+  const [exportingStudentId, setExportingStudentId] = useState<string | null>(null);
   const [sendQrOnAdd, setSendQrOnAdd] = useState(true);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
@@ -473,6 +476,128 @@ function StudentsManagementContent() {
       setAddFormError(t.students.networkError);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleExportStudentExcel = async (sv: any) => {
+    setExportingStudentId(sv.id);
+    try {
+      const res = await fetch(getAssetPath("/api/dashboard"), {
+        credentials: "include",
+        headers: {
+          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
+          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
+          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+        },
+      });
+      const json = await res.json();
+      if (!json.success) {
+        alert(lang === "en" ? "Unable to load attendance history." : "Không thể tải lịch sử điểm danh.");
+        return;
+      }
+
+      const copy = t.dashboard.excel;
+      const personLogs = (json.allLogs || []).filter(
+        (log: any) => String(log.studentCode) === String(sv.studentCode)
+      );
+
+      const formatMethod = (method?: string) => {
+        switch (method) {
+          case "DYNAMIC_QR": return copy.dynamicQr;
+          case "WEBCAM": return copy.webcam;
+          case "USB_SCANNER": return copy.usbScanner;
+          case "MANUAL": return copy.manual;
+          default: return method || copy.station;
+        }
+      };
+
+      const formatStatus = (log: any) => {
+        if (log.attendanceStatus === "MISSING_CHECKOUT") return copy.missingCheckout;
+        if (!log.checkOutTime) return copy.present;
+        if (log.attendanceStatus === "LATE") return copy.late;
+        if (log.attendanceStatus === "EARLY_LEAVE") return copy.earlyLeave;
+        if (log.attendanceStatus === "ADJUSTED") return copy.adjusted;
+        if (!log.isValidSession) return copy.needsReview;
+        return copy.completed;
+      };
+
+      const formatDate = (value?: string | null) => {
+        if (!value) return "—";
+        const key = getLabDateKey(new Date(value));
+        const [y, m, d] = key.split("-");
+        return `${d}/${m}/${y}`;
+      };
+
+      const completedLogs = personLogs.filter((l: any) => l.isValidSession);
+      const totalHours = Math.round(
+        completedLogs.reduce((acc: number, l: any) => acc + (Number(l.totalHours) || 0), 0) * 10
+      ) / 10;
+
+      const summaryRows = [
+        {
+          [copy.columns.fullName]: sv.fullName || copy.unnamed,
+          [copy.columns.identifier]: sv.studentCode,
+          [copy.columns.class]: sv.className || "—",
+          [copy.columns.phone]: sv.phone || "—",
+          [copy.columns.email]: sv.email || "—",
+          [copy.columns.totalVisits]: personLogs.length,
+          [copy.columns.completedVisits]: completedLogs.length,
+          [copy.columns.totalHours]: totalHours,
+          [copy.columns.mostRecent]: personLogs[0]?.checkInTime ? formatDate(personLogs[0].checkInTime) : "—",
+        },
+      ];
+
+      const detailRows = personLogs.map((log: any, idx: number) => {
+        const isStillInLab = !log.checkOutTime && log.attendanceStatus !== "MISSING_CHECKOUT";
+        return {
+          [copy.columns.number]: idx + 1,
+          [copy.columns.date]: formatDate(log.checkInTime || log.dutyDate),
+          [copy.columns.checkIn]: log.checkInTime ? formatLabTime(new Date(log.checkInTime)) : "—",
+          [copy.columns.checkOut]: isStillInLab
+            ? copy.inLab
+            : log.checkOutTime
+              ? formatLabTime(new Date(log.checkOutTime))
+              : "—",
+          [copy.columns.duration]: isStillInLab ? copy.inLabDuration : (log.durationText || "—"),
+          [copy.columns.method]: formatMethod(log.scanMethod),
+          [copy.columns.photo]: log.snapshot ? copy.hasPhoto : copy.noPhoto,
+          [copy.columns.status]: formatStatus(log),
+        };
+      });
+
+      const workbook = XLSX.utils.book_new();
+      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+      wsSummary["!cols"] = [
+        { wch: 28 }, { wch: 22 }, { wch: 18 }, { wch: 16 },
+        { wch: 28 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 },
+      ];
+      XLSX.utils.book_append_sheet(workbook, wsSummary, copy.summarySheet);
+
+      const wsDetails = XLSX.utils.json_to_sheet(
+        detailRows.length > 0
+          ? detailRows
+          : [{ [copy.columns.number]: "", [copy.columns.date]: lang === "en" ? "No attendance records yet" : "Chưa có lượt điểm danh nào" }]
+      );
+      wsDetails["!cols"] = [
+        { wch: 6 }, { wch: 14 }, { wch: 14 }, { wch: 14 },
+        { wch: 20 }, { wch: 26 }, { wch: 14 }, { wch: 24 },
+      ];
+      XLSX.utils.book_append_sheet(workbook, wsDetails, copy.logSheet);
+
+      XLSX.writeFile(
+        workbook,
+        `VLU_DiemDanh_${sv.studentCode}_${getLabDateKey(new Date())}.xlsx`
+      );
+      setActionMessage(
+        lang === "en"
+          ? `Exported Excel for ${sv.fullName || sv.studentCode}`
+          : `Đã xuất Excel cho ${sv.fullName || sv.studentCode} (${personLogs.length} lượt)`
+      );
+      setTimeout(() => setActionMessage(null), 3500);
+    } catch {
+      alert(lang === "en" ? "Unable to export Excel." : "Lỗi khi xuất file Excel.");
+    } finally {
+      setExportingStudentId(null);
     }
   };
 
@@ -701,6 +826,14 @@ function StudentsManagementContent() {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            onClick={() => handleExportStudentExcel(sv)}
+                            disabled={exportingStudentId === sv.id}
+                            className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 transition disabled:opacity-50"
+                            title={lang === "en" ? "Export personal attendance Excel" : "Xuất Excel lịch sử điểm danh cá nhân"}
+                          >
+                            <FileSpreadsheet className="h-4 w-4" />
+                          </button>
                           <button
                             onClick={() => setQrStudent(sv)}
                             className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 transition"

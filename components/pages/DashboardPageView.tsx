@@ -428,8 +428,9 @@ function DashboardContent() {
     const formatMethod = (method?: string) => {
       switch (method) {
         case "DYNAMIC_QR":
+          return copy.dynamicQr;
         case "WEBCAM":
-          return copy.qr;
+          return copy.webcam;
         case "USB_SCANNER":
           return copy.usbScanner;
         case "MANUAL":
@@ -450,9 +451,11 @@ function DashboardContent() {
       return copy.completed;
     };
 
-    // SHEET 1: TỔNG HỢP THEO NGƯỜI
-    const studentSummaryData = (data.studentStats || []).map((sv: any, idx: number) => {
+    // SHEET 1: TỔNG HỢP THEO NGƯỜI (đúng theo bộ lọc hiện tại)
+    const exportStudentStats = filteredStudentStats;
+    const studentSummaryData = exportStudentStats.map((sv: any, idx: number) => {
       const roleCat = getRoleCategory(sv.studentCode, sv.className);
+      const latestDate = sv.latestLog?.checkInTime || sv.latestLog?.dutyDate;
       return {
         [copy.columns.number]: idx + 1,
         [copy.columns.fullName]: sv.fullName || copy.unnamed,
@@ -463,15 +466,15 @@ function DashboardContent() {
         [copy.columns.email]: sv.email || "—",
         [copy.columns.totalVisits]: sv.totalShifts || 0,
         [copy.columns.completedVisits]: sv.completedShifts || 0,
-        [copy.columns.totalHours]: sv.totalHours || 0,
-        [copy.columns.mostRecent]: sv.lastDutyDate || "—",
+        [copy.columns.totalHours]: Math.round((sv.totalHours || 0) * 10) / 10,
+        [copy.columns.mostRecent]: latestDate ? formatLabDate(latestDate) : "—",
       };
     });
 
-    const totalPeople = (data.studentStats || []).length;
-    const totalShiftsCount = (data.studentStats || []).reduce((acc: number, s: any) => acc + (s.totalShifts || 0), 0);
-    const totalCompletedCount = (data.studentStats || []).reduce((acc: number, s: any) => acc + (s.completedShifts || 0), 0);
-    const totalHoursCount = Math.round((data.studentStats || []).reduce((acc: number, s: any) => acc + (s.totalHours || 0), 0) * 10) / 10;
+    const totalPeople = exportStudentStats.length;
+    const totalShiftsCount = exportStudentStats.reduce((acc: number, s: any) => acc + (s.totalShifts || 0), 0);
+    const totalCompletedCount = exportStudentStats.reduce((acc: number, s: any) => acc + (s.completedShifts || 0), 0);
+    const totalHoursCount = Math.round(exportStudentStats.reduce((acc: number, s: any) => acc + (s.totalHours || 0), 0) * 10) / 10;
 
     studentSummaryData.push({
       [copy.columns.number]: "" as any,
@@ -487,8 +490,8 @@ function DashboardContent() {
       [copy.columns.mostRecent]: "",
     });
 
-    // SHEET 2: NHẬT KÝ CHI TIẾT RA VÀO
-    const detailedLogsData = data.allLogs.map((log: any, idx: number) => {
+    // SHEET 2: NHẬT KÝ CHI TIẾT RA VÀO (đúng theo bộ lọc hiện tại)
+    const detailedLogsData = filteredLogs.map((log: any, idx: number) => {
       const roleCat = getRoleCategory(log.studentCode, log.className);
       const isStillInLab = !log.checkOutTime && log.attendanceStatus !== "MISSING_CHECKOUT";
       return {
@@ -497,12 +500,12 @@ function DashboardContent() {
         [copy.columns.identifier]: log.studentCode,
         [copy.columns.category]: roleCat,
         [copy.columns.class]: log.className || (roleCat === copy.roleLecturer ? copy.department : roleCat === copy.roleGuest ? copy.outsideGuest : copy.itClass),
-        [copy.columns.shift]: log.shiftName || copy.defaultShift,
         [copy.columns.date]: formatLabDate(log.checkInTime || log.dutyDate),
         [copy.columns.checkIn]: log.checkInTime ? formatLabTime(log.checkInTime) : "—",
         [copy.columns.checkOut]: isStillInLab ? copy.inLab : getLogCheckOutLabel(log),
         [copy.columns.duration]: isStillInLab ? copy.inLabDuration : getLogDurationLabel(log, t, lang),
         [copy.columns.method]: formatMethod(log.scanMethod),
+        [copy.columns.photo]: log.snapshot ? copy.hasPhoto : copy.noPhoto,
         [copy.columns.status]: formatLogStatus(log),
       };
     });
@@ -532,19 +535,28 @@ function DashboardContent() {
       { wch: 22 }, // Mã định danh / MSSV
       { wch: 16 }, // Đối tượng
       { wch: 20 }, // Lớp / Đơn vị
-      { wch: 18 }, // Ca trực
       { wch: 14 }, // Ngày
       { wch: 14 }, // Giờ vào
       { wch: 14 }, // Giờ ra
       { wch: 20 }, // Thời lượng
-      { wch: 24 }, // Phương thức quét
+      { wch: 26 }, // Phương thức quét
+      { wch: 14 }, // Ảnh webcam
       { wch: 24 }, // Trạng thái
     ];
     XLSX.utils.book_append_sheet(workbook, wsDetails, copy.logSheet);
 
+    const presetTag =
+      activeTab === "students" || datePreset === "ALL"
+        ? "TatCa"
+        : datePreset === "TODAY"
+          ? "HomNay"
+          : datePreset === "7DAYS"
+            ? "7Ngay"
+            : "ThangNay";
+
     XLSX.writeFile(
       workbook,
-      `VLU_DiemDanh_PhongLab_${new Date().toISOString().slice(0, 10)}.xlsx`
+      `VLU_DiemDanh_PhongLab_${presetTag}_${getLocalDateKey(new Date())}.xlsx`
     );
   };
 
@@ -648,9 +660,12 @@ function DashboardContent() {
         logs: sortedLogs,
         fullName: getStudentDisplayName(student, latestLog?.studentName),
         className: student.className || "DTH-CNTT",
+        phone: student.phone || latestLog?.phone || "",
+        email: student.email || latestLog?.email || "",
         profileStatus: student.profileStatus,
         source: student.source,
         totalShifts: summary.logs.length,
+        completedShifts: summary.logs.filter((log: any) => log.isValidSession).length,
         totalHours: summary.logs.reduce((total: number, log: any) =>
           total + (log.isValidSession ? Number(log.totalHours) || 0 : 0), 0),
         checkoutCorrectionCount: summary.logs.filter(needsCheckoutCorrection).length,
