@@ -33,8 +33,8 @@ export async function handleQrSession(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const labCode = searchParams.get("labCode") || "LAB-A518";
 
-    // Sinh token có thời hạn 30 giây (chuẩn TOTP bảo mật)
-    const { token, payload } = generateQrSessionToken(labCode, 30);
+    // Sinh token có thời hạn 60 giây (màn hình vẫn đổi mã mỗi 20s, đủ thời gian cho người lần đầu nhập tên + GPS)
+    const { token, payload } = generateQrSessionToken(labCode, 60);
 
     // Xác định URL đầy đủ để điện thoại quét mã QR mở trực tiếp
     const reqUrl = new URL(req.url);

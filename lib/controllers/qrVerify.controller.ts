@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyQrSessionToken } from "@/lib/qr-security";
 import { verifyVluLocation } from "@/lib/geo-security";
 import { parseVluStudentInfo } from "@/lib/vlu-student-helper";
+import { recordAuditLog } from "@/lib/audit";
 import {
   classifyOpenSession,
   formatCooldownWait,
@@ -138,6 +139,12 @@ export async function handleQrVerify(req: NextRequest) {
           className: vluInfo.suggestedClass,
           isActive: true,
         },
+      });
+
+      await recordAuditLog({
+        action: "STUDENT_CREATE",
+        target: `${cleanFullName} (${cleanStudentCode})`,
+        detail: "Tự đăng ký hồ sơ lần đầu qua Trạm QR động",
       });
     }
 
