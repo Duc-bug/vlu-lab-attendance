@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { soundFX } from "@/lib/audio";
@@ -22,12 +22,15 @@ function MobileCheckinContent() {
   const { lang } = useLanguage();
 
   const [studentCode, setStudentCode] = useState<string>("");
+  const [fullName, setFullName] = useState<string>("");
+  const [needsFullName, setNeedsFullName] = useState<boolean>(false);
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitPhase, setSubmitPhase] = useState<"idle" | "gps" | "verify">("idle");
   const [result, setResult] = useState<any>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState<string>("");
+  const lastCoordsRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
 
   useEffect(() => {
     try {
@@ -51,7 +54,16 @@ function MobileCheckinContent() {
     e.preventDefault();
     const cleanCode = studentCode.trim();
     if (!cleanCode) {
-      setErrorMsg(lang === "en" ? "Please enter your Student ID." : "Vui lòng nhập Mã số sinh viên (MSSV).");
+      setErrorMsg(lang === "en" ? "Please enter your ID code." : "Vui lòng nhập mã định danh (MSSV / Mã CB / Mã khách).");
+      return;
+    }
+
+    if (needsFullName && fullName.trim().length < 2) {
+      setErrorMsg(
+        lang === "en"
+          ? "Please enter your full name to register for the first time."
+          : "Vui lòng nhập Họ và tên để tạo hồ sơ cho lần điểm danh đầu tiên."
+      );
       return;
     }
 
@@ -96,13 +108,20 @@ function MobileCheckinContent() {
     }
 
     try {
-      const coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          (err) => reject(err),
-          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-        );
-      });
+      const cached = lastCoordsRef.current;
+      let coords: { lat: number; lng: number };
+      if (cached && Date.now() - cached.at < 60_000) {
+        coords = { lat: cached.lat, lng: cached.lng };
+      } else {
+        coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            (err) => reject(err),
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+          );
+        });
+        lastCoordsRef.current = { ...coords, at: Date.now() };
+      }
 
       setSubmitPhase("verify");
 
@@ -112,6 +131,7 @@ function MobileCheckinContent() {
         body: JSON.stringify({
           token,
           studentCode: cleanCode,
+          ...(needsFullName && fullName.trim() ? { fullName: fullName.trim() } : {}),
           deviceId,
           latitude: coords.lat,
           longitude: coords.lng,
@@ -122,6 +142,9 @@ function MobileCheckinContent() {
       const data = await res.json();
       if (!data.success) {
         soundFX.playWarning();
+        if (data.requiresRegistration) {
+          setNeedsFullName(true);
+        }
         setErrorMsg(data.message || (lang === "en" ? "Verification failed." : "Xác thực điểm danh thất bại."));
         return;
       }
@@ -129,6 +152,8 @@ function MobileCheckinContent() {
       if (data.action === "CHECK_IN") soundFX.playCheckIn();
       else soundFX.playCheckOut();
 
+      setNeedsFullName(false);
+      setFullName("");
       setResult(data);
     } catch (err: any) {
       soundFX.playWarning();
@@ -201,11 +226,11 @@ function MobileCheckinContent() {
 
               <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-xs">
                 <div className="flex justify-between px-3.5 py-2.5">
-                  <span className="text-slate-500">{lang === "en" ? "Student" : "Sinh viên"}</span>
+                  <span className="text-slate-500">{lang === "en" ? "Full name" : "Họ và tên"}</span>
                   <span className="font-semibold text-slate-900">{result.data.studentName}</span>
                 </div>
                 <div className="flex justify-between px-3.5 py-2.5">
-                  <span className="text-slate-500">{lang === "en" ? "Student ID" : "MSSV"}</span>
+                  <span className="text-slate-500">{lang === "en" ? "ID Code" : "Mã định danh"}</span>
                   <span className="font-mono font-semibold text-slate-900">{result.data.studentCode}</span>
                 </div>
                 <div className="flex justify-between px-3.5 py-2.5">
@@ -249,17 +274,39 @@ function MobileCheckinContent() {
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                  {lang === "en" ? "Student ID *" : "Mã số sinh viên (MSSV) *"}
+                  {lang === "en" ? "ID Code (Student / Staff ID) *" : "Mã định danh (MSSV / Mã CB / Mã thẻ) *"}
                 </label>
                 <input
                   type="text"
                   required
                   value={studentCode}
-                  onChange={(e) => setStudentCode(e.target.value)}
-                  placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập MSSV (VD: 2373401010100)"}
+                  onChange={(e) => {
+                    setStudentCode(e.target.value);
+                    if (needsFullName) {
+                      setNeedsFullName(false);
+                      setFullName("");
+                    }
+                  }}
+                  placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập mã định danh (VD: 2373401010100)"}
                   className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-base font-mono font-semibold text-slate-900 placeholder:text-gray-400 placeholder:font-sans placeholder:font-normal outline-none transition"
                 />
               </div>
+
+              {needsFullName && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                    {lang === "en" ? "Full name (first-time check-in) *" : "Họ và tên (lần đầu điểm danh) *"}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder={lang === "en" ? "e.g. Nguyen Van A" : "Nhập họ và tên đầy đủ"}
+                    className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-base font-medium text-slate-900 placeholder:text-gray-400 outline-none transition"
+                  />
+                </div>
+              )}
 
               <label className="flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
                 <input
@@ -268,7 +315,7 @@ function MobileCheckinContent() {
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="w-4 h-4 rounded accent-red-700 border-gray-300"
                 />
-                <span>{lang === "en" ? "Remember Student ID on this device" : "Ghi nhớ MSSV cho các ca trực sau"}</span>
+                <span>{lang === "en" ? "Remember ID on this device" : "Ghi nhớ mã cho các lần điểm danh sau"}</span>
               </label>
 
               <button
