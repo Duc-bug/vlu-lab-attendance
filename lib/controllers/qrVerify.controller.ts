@@ -3,12 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { verifyQrSessionToken } from "@/lib/qr-security";
 import { verifyVluLocation } from "@/lib/geo-security";
 import { parseVluStudentInfo } from "@/lib/vlu-student-helper";
+import { recordAuditLog } from "@/lib/audit";
 import {
   classifyOpenSession,
   formatCooldownWait,
   formatLabTime,
   formatLabTimeAndDate,
   getCooldownRemainingSeconds,
+  getLabStartOfDay,
   MIN_SECONDS_BEFORE_CHECKOUT,
   MIN_SECONDS_BEFORE_RECHECKIN,
 } from "@/lib/attendance-rules";
@@ -139,6 +141,12 @@ export async function handleQrVerify(req: NextRequest) {
           isActive: true,
         },
       });
+
+      await recordAuditLog({
+        action: "STUDENT_CREATE",
+        target: `${cleanFullName} (${cleanStudentCode})`,
+        detail: "Tự đăng ký hồ sơ lần đầu qua Trạm QR động",
+      });
     }
 
     if (!student.isActive) {
@@ -154,9 +162,8 @@ export async function handleQrVerify(req: NextRequest) {
       );
     }
 
-    // 4. Ràng buộc 1 thiết bị chỉ điểm danh cho 1 sinh viên trong ngày
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // 4. Ràng buộc 1 thiết bị chỉ điểm danh cho 1 người trong ngày (theo múi giờ Việt Nam UTC+7)
+    const today = getLabStartOfDay();
 
     if (deviceId) {
       const deviceUsedLog = await prisma.dutySchedule.findFirst({
