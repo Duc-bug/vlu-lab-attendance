@@ -38,6 +38,10 @@ export function getLabDateKey(date: Date): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+export function getLabStartOfDay(date: Date = new Date()): Date {
+  return new Date(`${getLabDateKey(date)}T00:00:00+07:00`);
+}
+
 export function formatLabTime(date: Date): string {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: LAB_TIMEZONE,

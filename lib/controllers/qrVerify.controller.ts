@@ -10,6 +10,7 @@ import {
   formatLabTime,
   formatLabTimeAndDate,
   getCooldownRemainingSeconds,
+  getLabStartOfDay,
   MIN_SECONDS_BEFORE_CHECKOUT,
   MIN_SECONDS_BEFORE_RECHECKIN,
 } from "@/lib/attendance-rules";
@@ -161,9 +162,8 @@ export async function handleQrVerify(req: NextRequest) {
       );
     }
 
-    // 4. Ràng buộc 1 thiết bị chỉ điểm danh cho 1 sinh viên trong ngày
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // 4. Ràng buộc 1 thiết bị chỉ điểm danh cho 1 người trong ngày (theo múi giờ Việt Nam UTC+7)
+    const today = getLabStartOfDay();
 
     if (deviceId) {
       const deviceUsedLog = await prisma.dutySchedule.findFirst({

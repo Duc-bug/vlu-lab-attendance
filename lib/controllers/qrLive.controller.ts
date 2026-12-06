@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getLabStartOfDay } from "@/lib/attendance-rules";
 
 export async function handleQrLive() {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getLabStartOfDay();
 
     const logs = await prisma.attendanceLog.findMany({
       where: {
@@ -39,7 +39,7 @@ export async function handleQrLive() {
 
     const formattedLogs = logs.map((log) => ({
       id: log.id,
-      studentName: log.dutySchedule?.student?.fullName || "Sinh viên",
+      studentName: log.dutySchedule?.student?.fullName || "Người tham gia",
       studentCode: log.dutySchedule?.student?.studentCode || log.scannedBarcode,
       checkInTime: log.checkInTime,
       checkOutTime: log.checkOutTime,
