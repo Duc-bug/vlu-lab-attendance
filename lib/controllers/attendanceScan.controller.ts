@@ -488,7 +488,7 @@ export async function GET(req: NextRequest) {
         attendanceStatus: log.attendanceStatus,
         totalHours: log.totalHours,
         durationText,
-        snapshot: canViewSnapshots ? log.checkInSnapshot : null,
+        snapshot: canViewSnapshots ? (log.checkInSnapshot || log.checkOutSnapshot) : null,
       };
     });
 
