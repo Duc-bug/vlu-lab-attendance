@@ -1,6 +1,6 @@
 // Prisma Database Seed Script (DỮ LIỆU THỰC TẾ 100%)
 // Trường Đại học Văn Lang - Khoa Công nghệ Thông tin
-// Hệ quản trị cơ sở dữ liệu: PostgreSQL (FITLAB Cloud)
+// Hệ quản trị cơ sở dữ liệu: PostgreSQL (Neon / Local)
 
 import { PrismaClient } from "@prisma/client";
 import { randomBytes, scryptSync } from "crypto";

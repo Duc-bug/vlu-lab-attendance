@@ -109,7 +109,7 @@ function buildQrEmailHtml(params: SendPersonalQrParams): string {
 }
 
 /**
- * Gửi email chứa Mã QR cá nhân qua Brevo HTTP API v3 (cổng HTTPS 443, chạy ổn định trên FITLAB).
+ * Gửi email chứa Mã QR cá nhân qua Brevo HTTP API v3 (cổng HTTPS 443, chạy ổn định trên Vercel/Cloud).
  */
 export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise<SendEmailResult> {
   const emailTo = (params.to || "").trim();

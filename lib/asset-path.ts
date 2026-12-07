@@ -1,6 +1,6 @@
 /**
  * Trợ giúp tạo đường dẫn tài nguyên tĩnh (assets) tương thích với cả localhost
- * và reverse proxy trên iDragonCloud FITLAB (/absproxy/3000 hoặc /proxy/3000).
+ * và môi trường chạy sau reverse proxy có tiền tố đường dẫn (BASE_PATH).
  */
 export function getAssetPath(path: string): string {
   if (typeof window !== "undefined") {

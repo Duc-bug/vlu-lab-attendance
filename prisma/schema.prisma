@@ -1,6 +1,6 @@
-// Prisma Schema for VLU Lab Duty & Barcode Attendance System (Phiên bản FITLAB Cloud)
+// Prisma Schema for VLU Lab Duty & Barcode Attendance System
 // Trường Đại học Văn Lang - Khoa Công nghệ Thông tin
-// Hệ quản trị cơ sở dữ liệu: PostgreSQL (Cục bộ FITLAB hoặc Cloud)
+// Hệ quản trị cơ sở dữ liệu: PostgreSQL (Neon Serverless PostgreSQL / Docker Local)
 
 generator client {
   provider = "prisma-client-js"
