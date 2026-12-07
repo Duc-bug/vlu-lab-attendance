@@ -30,8 +30,8 @@ export default function QrStationPageView() {
   const { user, logout } = useAuth();
   const { lang, t } = useLanguage();
   const [qrSession, setQrSession] = useState<QrSessionData | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState<number>(20);
-  const [totalTtl, setTotalTtl] = useState<number>(20);
+  const [secondsLeft, setSecondsLeft] = useState<number>(30);
+  const [totalTtl, setTotalTtl] = useState<number>(30);
   const [currentTime, setCurrentTime] = useState<string>("");
   const [currentDate, setCurrentDate] = useState<string>("");
   const [recentLogs, setRecentLogs] = useState<any[]>([]);

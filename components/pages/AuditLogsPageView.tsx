@@ -48,7 +48,12 @@ const ACTION_META: Record<string, { label: string; group: string; badgeClass: st
     badgeClass: "bg-slate-50 text-slate-700 border-slate-200",
   },
   STUDENT_CREATE: {
-        label: "Add student",
+        label: "Add participant",
+    group: "STUDENT",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  STUDENT_APPROVE: {
+    label: "Approve participant",
     group: "STUDENT",
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
   },

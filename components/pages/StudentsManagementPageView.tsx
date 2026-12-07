@@ -270,6 +270,8 @@ function StudentsManagementContent() {
   const { user } = useAuth();
   const { lang, t } = useLanguage();
   const [students, setStudents] = useState<any[]>([]);
+  const [statusTab, setStatusTab] = useState<"APPROVED" | "PENDING">("APPROVED");
+  const [approvingStudentId, setApprovingStudentId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCohort, setSelectedCohort] = useState<string>("ALL");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -601,6 +603,33 @@ function StudentsManagementContent() {
     }
   };
 
+  const handleApproveStudent = async (sv: any) => {
+    setApprovingStudentId(sv.id);
+    try {
+      const res = await fetch(getAssetPath("/api/students"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: sv.id, action: "APPROVE" }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActionMessage(
+          lang === "en"
+            ? `Approved ${sv.fullName} into the official directory.`
+            : `Đã duyệt ${sv.fullName} vào danh sách chính thức!`
+        );
+        setTimeout(() => setActionMessage(null), 3500);
+        loadStudents();
+      } else {
+        alert(data.message || (lang === "en" ? "Unable to approve." : "Không thể duyệt hồ sơ."));
+      }
+    } catch {
+      alert(lang === "en" ? "Unable to approve." : "Lỗi khi duyệt hồ sơ.");
+    } finally {
+      setApprovingStudentId(null);
+    }
+  };
+
   const handleDeleteStudent = async (id: string, name: string) => {
     if (!confirm(`${t.students.deleteConfirm} "${name}"?`)) return;
     try {
@@ -648,7 +677,14 @@ function StudentsManagementContent() {
     }
   };
 
+  const pendingCount = students.filter((sv) => sv.qrVersion === 0).length;
+  const approvedCount = students.length - pendingCount;
+
   const filteredStudents = students.filter((sv) => {
+    const isPending = sv.qrVersion === 0;
+    if (statusTab === "PENDING" && !isPending) return false;
+    if (statusTab === "APPROVED" && isPending) return false;
+
     const matchesSearch =
       (sv.fullName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       sv.studentCode.includes(searchTerm) ||
@@ -703,6 +739,43 @@ function StudentsManagementContent() {
             <span>{actionMessage}</span>
           </div>
         )}
+
+        {/* TAB CHÍNH THỨC / CHỜ DUYỆT */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setStatusTab("APPROVED")}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              statusTab === "APPROVED"
+                ? "bg-gray-900 text-white border-gray-900"
+                : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+            }`}
+          >
+            {lang === "en" ? `Official (${approvedCount})` : `Chính thức (${approvedCount})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab("PENDING")}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-2 cursor-pointer ${
+              statusTab === "PENDING"
+                ? "bg-rose-600 text-white border-rose-600"
+                : "bg-white text-gray-700 border-gray-200 hover:bg-rose-50"
+            }`}
+          >
+            <span>{lang === "en" ? "Pending Approval" : "Chờ duyệt"}</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                statusTab === "PENDING"
+                  ? "bg-white/20 text-white"
+                  : pendingCount > 0
+                  ? "bg-rose-100 text-rose-700"
+                  : "bg-gray-100 text-gray-500"
+              }`}
+            >
+              {pendingCount}
+            </span>
+          </button>
+        </div>
 
         {/* BỘ LỌC TÌM KIẾM VÀ DANH SÁCH KHÓA */}
         <div className="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center gap-3">
@@ -792,15 +865,21 @@ function StudentsManagementContent() {
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
-                              sv.qrSentAt
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-amber-50 text-amber-700 border-amber-200"
-                            }`}
-                          >
-                            {sv.qrSentAt ? t.students.qrSent : t.students.qrNotSent}
-                          </span>
+                          {sv.qrVersion === 0 ? (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border bg-purple-50 text-purple-700 border-purple-200">
+                              {lang === "en" ? "Pending approval" : "Chờ duyệt"}
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                sv.qrSentAt
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                            >
+                              {sv.qrSentAt ? t.students.qrSent : t.students.qrNotSent}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 space-y-1">
                           {sv.email && (
@@ -826,21 +905,35 @@ function StudentsManagementContent() {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            onClick={() => handleExportStudentExcel(sv)}
-                            disabled={exportingStudentId === sv.id}
-                            className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 transition disabled:opacity-50"
-                            title={lang === "en" ? "Export personal attendance Excel" : "Xuất Excel lịch sử điểm danh cá nhân"}
-                          >
-                            <FileSpreadsheet className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={() => setQrStudent(sv)}
-                            className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 transition"
-                            title={t.students.qrCardActions}
-                          >
-                            <QrCode className="h-4 w-4" />
-                          </button>
+                          {sv.qrVersion === 0 ? (
+                            <button
+                              onClick={() => handleApproveStudent(sv)}
+                              disabled={approvingStudentId === sv.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer"
+                              title={lang === "en" ? "Approve into official directory" : "Duyệt vào danh sách chính thức"}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>{lang === "en" ? "Accept" : "Duyệt"}</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => handleExportStudentExcel(sv)}
+                                disabled={exportingStudentId === sv.id}
+                                className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 transition disabled:opacity-50"
+                                title={lang === "en" ? "Export personal attendance Excel" : "Xuất Excel lịch sử điểm danh cá nhân"}
+                              >
+                                <FileSpreadsheet className="h-4 w-4" />
+                              </button>
+                              <button
+                                onClick={() => setQrStudent(sv)}
+                                className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 transition"
+                                title={t.students.qrCardActions}
+                              >
+                                <QrCode className="h-4 w-4" />
+                              </button>
+                            </>
+                          )}
                           <button
                             onClick={() => openEditModal(sv)}
                             className="p-1.5 bg-gray-50 hover:bg-rose-50 text-gray-600 hover:text-rose-600 rounded-lg border border-gray-200 transition"
@@ -851,7 +944,7 @@ function StudentsManagementContent() {
                           <button
                             onClick={() => handleDeleteStudent(sv.id, sv.fullName || t.students.noName)}
                             className="p-1.5 bg-gray-50 hover:bg-rose-50 text-gray-400 hover:text-rose-600 rounded-lg border border-gray-200 transition"
-                            title={t.students.delete}
+                            title={sv.qrVersion === 0 ? (lang === "en" ? "Reject & delete" : "Từ chối & xóa") : t.students.delete}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
