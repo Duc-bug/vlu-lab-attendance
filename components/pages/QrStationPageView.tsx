@@ -327,7 +327,6 @@ export default function QrStationPageView() {
                       <tr key={log.id} className="hover:bg-gray-50/60 transition-colors">
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900">{log.studentName}</div>
-                          <div className="font-mono text-[11px] text-slate-500">{log.studentCode}</div>
                         </td>
                         <td className="py-3 px-4 font-mono font-medium text-emerald-700 whitespace-nowrap">
                           {log.checkInTime
