@@ -9,6 +9,7 @@ import {
   formatLabTime,
   formatLabTimeAndDate,
   getCooldownRemainingSeconds,
+  LAB_TIMEZONE,
   MIN_SECONDS_BEFORE_CHECKOUT,
   MIN_SECONDS_BEFORE_RECHECKIN,
 } from "@/lib/attendance-rules";
@@ -46,7 +47,7 @@ function checkScanCooldown(
 ) {
   const remainingSec = getCooldownRemainingSeconds(sinceDate, now, minimumSeconds);
   if (remainingSec === 0) return null;
-  const time = sinceDate.toLocaleTimeString(isEnglish ? "en-US" : "vi-VN");
+  const time = formatLabTime(sinceDate);
   const wait = formatCooldownWait(remainingSec, isEnglish ? "en" : "vi");
   const action = doneActionLabel === "Check-in"
     ? isEnglish ? "checked in" : "Check-in"
@@ -298,8 +299,8 @@ export async function handleAttendanceScan(req: NextRequest) {
           action: "CHECK_OUT",
           status: checkoutStatus,
           message: isEnglish
-            ? `Checked out at ${now.toLocaleTimeString("en-US")}. Total time present: ${durationText}.`
-            : `Check-out thành công lúc ${now.toLocaleTimeString("vi-VN")}! Tổng thời gian có mặt: ${durationText}.`,
+            ? `Checked out at ${formatLabTime(now)}. Total time present: ${durationText}.`
+            : `Check-out thành công lúc ${formatLabTime(now)}! Tổng thời gian có mặt: ${durationText}.`,
           data: {
             logId: updatedLog.id,
             studentName: student.fullName || (isEnglish ? "Unnamed student" : "Chưa có tên"),
@@ -373,11 +374,11 @@ export async function handleAttendanceScan(req: NextRequest) {
       status: AttendanceStatus.ON_TIME,
       message: previousSessionClosed
         ? isEnglish
-          ? `Checked in to the Lab at ${now.toLocaleTimeString("en-US")}. The previous visit started at ${formatLabTimeAndDate(new Date(previousSessionClosed.checkInTime))} and was marked as a missed check-out. This check-in started at ${formatLabTime(now)}.`
-          : `Check-in thành công vào phòng Lab lúc ${now.toLocaleTimeString("vi-VN")}! Lượt vào lúc ${formatLabTimeAndDate(new Date(previousSessionClosed.checkInTime))} chưa check-out nên đã được đánh dấu "Quên check-out". Check-in mới lúc ${formatLabTime(now)}.`
+          ? `Checked in to the Lab at ${formatLabTime(now)}. The previous visit started at ${formatLabTimeAndDate(new Date(previousSessionClosed.checkInTime))} and was marked as a missed check-out. This check-in started at ${formatLabTime(now)}.`
+          : `Check-in thành công vào phòng Lab lúc ${formatLabTime(now)}! Lượt vào lúc ${formatLabTimeAndDate(new Date(previousSessionClosed.checkInTime))} chưa check-out nên đã được đánh dấu "Quên check-out". Check-in mới lúc ${formatLabTime(now)}.`
         : isEnglish
-          ? `Check-in recorded at ${now.toLocaleTimeString("en-US")}.`
-          : `Check-in thành công vào phòng Lab lúc ${now.toLocaleTimeString("vi-VN")}!`,
+          ? `Check-in recorded at ${formatLabTime(now)}.`
+          : `Check-in thành công vào phòng Lab lúc ${formatLabTime(now)}!`,
       data: {
         logId: newLog.id,
         studentName: student.fullName,
@@ -579,7 +580,7 @@ export async function handleManualCheckout(req: NextRequest) {
       req,
       action: "FORCE_CHECKOUT",
       target: `${log.dutySchedule.student.fullName || "Chưa có tên"} (${log.dutySchedule.student.studentCode})`,
-      detail: `Force-checkout lúc ${now.toLocaleString("vi-VN")}`,
+      detail: `Force-checkout lúc ${now.toLocaleString("vi-VN", { timeZone: LAB_TIMEZONE })}`,
     });
 
     return NextResponse.json({
