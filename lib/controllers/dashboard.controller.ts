@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
 import {
   getLabDateKey,
+  LAB_TIMEZONE,
   MAX_SESSION_HOURS,
   SHORT_VISIT_MINUTES,
 } from "@/lib/attendance-rules";
@@ -120,7 +121,7 @@ export async function handleDashboardGet(req: NextRequest) {
       const sortedLogs = [...logs].sort((a, b) => new Date(b.checkInTime || b.createdAt).getTime() - new Date(a.checkInTime || a.createdAt).getTime());
       const lastLog = sortedLogs[0];
       const lastDutyDate = lastLog?.checkInTime
-        ? new Date(lastLog.checkInTime).toLocaleDateString("vi-VN")
+        ? new Date(lastLog.checkInTime).toLocaleDateString("vi-VN", { timeZone: LAB_TIMEZONE })
         : null;
 
       const completedCount = validLogs.length;

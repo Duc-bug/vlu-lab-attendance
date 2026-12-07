@@ -50,7 +50,7 @@ async function closeAsMissingCheckout(logId: string) {
 
 export async function handleQrVerify(req: NextRequest) {
   const isEnglish = req.headers.get("accept-language")?.toLowerCase().startsWith("en") ?? false;
-  const localTime = (date: Date) => date.toLocaleTimeString(isEnglish ? "en-US" : "vi-VN");
+  const localTime = (date: Date) => formatLabTime(date);
   try {
     const body = await req.json();
     const { token, studentCode, fullName, className, phone, clientNote, latitude, longitude, deviceId } = body;
