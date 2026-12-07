@@ -33,8 +33,8 @@ export async function handleQrSession(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const labCode = searchParams.get("labCode") || "LAB-A518";
 
-    // Sinh token có thời hạn 60 giây (màn hình vẫn đổi mã mỗi 20s, đủ thời gian cho người lần đầu nhập tên + GPS)
-    const { token, payload } = generateQrSessionToken(labCode, 60);
+    // Sinh token có thời hạn 180 giây (3 phút) để người mới đủ thời gian nhập Họ tên, Lớp, SĐT và cấp GPS
+    const { token, payload } = generateQrSessionToken(labCode, 180);
 
     // Xác định URL đầy đủ để điện thoại quét mã QR mở trực tiếp
     const reqUrl = new URL(req.url);
@@ -66,7 +66,7 @@ export async function handleQrSession(req: NextRequest) {
       sessionId: payload.sessionId,
       issuedAt: payload.issuedAt,
       expiresAt: payload.expiresAt,
-      ttl: 20, // Chu kỳ đổi mã trên màn hình: 20 giây
+      ttl: 30, // Chu kỳ đổi mã trên màn hình: 30 giây
       labCode,
       labName: "Khoa Công nghệ Thông tin - Đại học Văn Lang",
     });

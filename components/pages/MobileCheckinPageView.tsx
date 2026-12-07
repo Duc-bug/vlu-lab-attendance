@@ -23,7 +23,9 @@ function MobileCheckinContent() {
 
   const [studentCode, setStudentCode] = useState<string>("");
   const [fullName, setFullName] = useState<string>("");
-  const [needsFullName, setNeedsFullName] = useState<boolean>(false);
+  const [className, setClassName] = useState<string>("");
+  const [phone, setPhone] = useState<string>("");
+  const [needsRegistration, setNeedsRegistration] = useState<boolean>(false);
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitPhase, setSubmitPhase] = useState<"idle" | "gps" | "verify">("idle");
@@ -58,13 +60,32 @@ function MobileCheckinContent() {
       return;
     }
 
-    if (needsFullName && fullName.trim().length < 2) {
-      setErrorMsg(
-        lang === "en"
-          ? "Please enter your full name to register for the first time."
-          : "Vui lòng nhập Họ và tên để tạo hồ sơ cho lần điểm danh đầu tiên."
-      );
-      return;
+    if (needsRegistration) {
+      if (fullName.trim().length < 2) {
+        setErrorMsg(
+          lang === "en"
+            ? "Please enter your full name to register for the first time."
+            : "Vui lòng nhập Họ và tên đầy đủ."
+        );
+        return;
+      }
+      if (className.trim().length < 2) {
+        setErrorMsg(
+          lang === "en"
+            ? "Please enter your Class or Department/Unit."
+            : "Vui lòng nhập Lớp hoặc Đơn vị công tác (vd: K29CNTT16)."
+        );
+        return;
+      }
+      const digitsOnly = phone.replace(/[\s.-]/g, "").trim();
+      if (!/^\+?\d{9,11}$/.test(digitsOnly)) {
+        setErrorMsg(
+          lang === "en"
+            ? "Please enter a valid phone number (9–11 digits)."
+            : "Vui lòng nhập Số điện thoại hợp lệ (9–11 chữ số)."
+        );
+        return;
+      }
     }
 
     if (!token) {
@@ -131,7 +152,13 @@ function MobileCheckinContent() {
         body: JSON.stringify({
           token,
           studentCode: cleanCode,
-          ...(needsFullName && fullName.trim() ? { fullName: fullName.trim() } : {}),
+          ...(needsRegistration
+            ? {
+                fullName: fullName.trim(),
+                className: className.trim(),
+                phone: phone.trim(),
+              }
+            : {}),
           deviceId,
           latitude: coords.lat,
           longitude: coords.lng,
@@ -143,7 +170,10 @@ function MobileCheckinContent() {
       if (!data.success) {
         soundFX.playWarning();
         if (data.requiresRegistration) {
-          setNeedsFullName(true);
+          setNeedsRegistration(true);
+          if (data.suggestedClass && !className) {
+            setClassName(data.suggestedClass);
+          }
         }
         setErrorMsg(data.message || (lang === "en" ? "Verification failed." : "Xác thực điểm danh thất bại."));
         return;
@@ -152,8 +182,10 @@ function MobileCheckinContent() {
       if (data.action === "CHECK_IN") soundFX.playCheckIn();
       else soundFX.playCheckOut();
 
-      setNeedsFullName(false);
+      setNeedsRegistration(false);
       setFullName("");
+      setClassName("");
+      setPhone("");
       setResult(data);
     } catch (err: any) {
       soundFX.playWarning();
@@ -282,9 +314,11 @@ function MobileCheckinContent() {
                   value={studentCode}
                   onChange={(e) => {
                     setStudentCode(e.target.value);
-                    if (needsFullName) {
-                      setNeedsFullName(false);
+                    if (needsRegistration) {
+                      setNeedsRegistration(false);
                       setFullName("");
+                      setClassName("");
+                      setPhone("");
                     }
                   }}
                   placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập mã định danh (VD: 2373401010100)"}
@@ -292,19 +326,53 @@ function MobileCheckinContent() {
                 />
               </div>
 
-              {needsFullName && (
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                    {lang === "en" ? "Full name (first-time check-in) *" : "Họ và tên (lần đầu điểm danh) *"}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder={lang === "en" ? "e.g. Nguyen Van A" : "Nhập họ và tên đầy đủ"}
-                    className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-base font-medium text-slate-900 placeholder:text-gray-400 outline-none transition"
-                  />
+              {needsRegistration && (
+                <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                  <p className="text-[11px] font-medium text-amber-900">
+                    {lang === "en"
+                      ? "First-time participant: your profile will be sent to the Pending Approval list while today's check-in is still recorded."
+                      : "Người tham gia mới: hồ sơ sẽ được gửi vào mục Chờ duyệt để Quản trị viên xác nhận, lượt điểm danh hôm nay vẫn được ghi nhận."}
+                  </p>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      {lang === "en" ? "Full name *" : "Họ và tên *"}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder={lang === "en" ? "e.g. Nguyen Van A" : "Nhập họ và tên đầy đủ"}
+                      className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-900 placeholder:text-gray-400 outline-none transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      {lang === "en" ? "Class / Unit *" : "Lớp / Đơn vị *"}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={className}
+                      onChange={(e) => setClassName(e.target.value)}
+                      placeholder={lang === "en" ? "e.g. K29CNTT16, Lecturer, Guest" : "VD: K29CNTT16, Giảng viên, Khách"}
+                      className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-900 placeholder:text-gray-400 outline-none transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      {lang === "en" ? "Phone number *" : "Số điện thoại *"}
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder={lang === "en" ? "e.g. 0912345678" : "VD: 0912345678"}
+                      className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-2.5 text-base font-mono font-medium text-slate-900 placeholder:text-gray-400 placeholder:font-sans outline-none transition"
+                    />
+                  </div>
                 </div>
               )}
 

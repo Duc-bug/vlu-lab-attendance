@@ -220,23 +220,42 @@ export async function handleStudentsPost(req: NextRequest) {
   }
 }
 
-// DELETE: Xóa khỏi danh sách
+// DELETE: Xóa khỏi danh sách (hỗ trợ xóa sạch lịch sử liên quan khi từ chối hồ sơ chờ duyệt)
 export async function handleStudentsDelete(req: NextRequest) {
   try {
+    const auth = await requireStaffAuth(req);
+    if (!auth.authorized) {
+      const denied = auth as { authorized: false; status: number; message: string };
+      return NextResponse.json({ success: false, message: denied.message }, { status: denied.status });
+    }
+
     const { id } = await req.json();
     if (!id) {
       return NextResponse.json({ success: false, message: "Thiếu ID cần xóa!" }, { status: 400 });
     }
 
-    const deletedStudent = await prisma.student.delete({
-      where: { id },
+    const existing = await prisma.student.findUnique({ where: { id } });
+    if (!existing) {
+      return NextResponse.json({ success: false, message: "Không tìm thấy hồ sơ cần xóa!" }, { status: 404 });
+    }
+
+    const deletedStudent = await prisma.$transaction(async (tx) => {
+      await tx.equipmentIncident.updateMany({
+        where: { reportedByStudentId: id },
+        data: { reportedByStudentId: null },
+      });
+      // Xóa DutySchedule (AttendanceLog tự xóa theo onDelete: Cascade) để không vướng khóa ngoại NoAction
+      await tx.dutySchedule.deleteMany({
+        where: { studentId: id },
+      });
+      return tx.student.delete({ where: { id } });
     });
 
     await recordAuditLog({
       req,
       action: "STUDENT_DELETE",
       target: `${deletedStudent.fullName} (${deletedStudent.studentCode})`,
-      detail: `Xóa khỏi danh sách phòng Lab`,
+      detail: existing.qrVersion === 0 ? "Từ chối và xóa hồ sơ chờ duyệt" : "Xóa khỏi danh sách phòng Lab",
     });
 
     return NextResponse.json({ success: true, message: "Đã xóa khỏi danh sách phòng Lab!" });
@@ -265,7 +284,7 @@ export async function handleStudentsPut(req: NextRequest) {
       );
     }
 
-    const { id, studentCode, fullName, email, phone = "", className = "" } = body;
+    const { id, action, studentCode, fullName, email, phone = "", className = "" } = body;
     if (typeof id !== "string" || !id.trim()) {
       return NextResponse.json({ success: false, message: "Thiếu ID bản ghi cần cập nhật!" }, { status: 400 });
     }
@@ -273,6 +292,36 @@ export async function handleStudentsPut(req: NextRequest) {
     const existingRecord = await prisma.student.findUnique({ where: { id } });
     if (!existingRecord) {
       return NextResponse.json({ success: false, message: "Không tìm thấy dữ liệu!" }, { status: 404 });
+    }
+
+    // Duyệt hồ sơ tự đăng ký từ QR động (qrVersion: 0 -> 1)
+    if (action === "APPROVE") {
+      const auth = await requireStaffAuth(req);
+      if (!auth.authorized) {
+        const denied = auth as { authorized: false; status: number; message: string };
+        return NextResponse.json({ success: false, message: denied.message }, { status: denied.status });
+      }
+
+      const approvedStudent = await prisma.student.update({
+        where: { id },
+        data: {
+          qrVersion: existingRecord.qrVersion < 1 ? 1 : existingRecord.qrVersion,
+          isActive: true,
+        },
+      });
+
+      await recordAuditLog({
+        req,
+        action: "STUDENT_APPROVE",
+        target: `${approvedStudent.fullName} (${approvedStudent.studentCode})`,
+        detail: `Duyệt hồ sơ vào danh sách chính thức (${approvedStudent.className || "Chưa phân loại"})`,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Đã duyệt ${approvedStudent.fullName} vào danh sách chính thức!`,
+        student: approvedStudent,
+      });
     }
 
     const errors = validateStudentInput({ studentCode, fullName, email, phone, className }, "edit", getRequestLocale(req));

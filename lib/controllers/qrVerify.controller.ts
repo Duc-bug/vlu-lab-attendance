@@ -53,7 +53,7 @@ export async function handleQrVerify(req: NextRequest) {
   const localTime = (date: Date) => date.toLocaleTimeString(isEnglish ? "en-US" : "vi-VN");
   try {
     const body = await req.json();
-    const { token, studentCode, fullName, clientNote, latitude, longitude, deviceId } = body;
+    const { token, studentCode, fullName, className, phone, clientNote, latitude, longitude, deviceId } = body;
 
     if (!token || !studentCode) {
       return NextResponse.json(
@@ -103,15 +103,20 @@ export async function handleQrVerify(req: NextRequest) {
 
     if (!student) {
       const cleanFullName = typeof fullName === "string" ? fullName.trim() : "";
-      if (!cleanFullName) {
+      const cleanClassName = typeof className === "string" ? className.trim() : "";
+      const cleanPhone = typeof phone === "string" ? phone.replace(/[\s.-]/g, "").trim() : "";
+      const vluInfo = parseVluStudentInfo(cleanStudentCode);
+
+      if (!cleanFullName && !cleanClassName && !cleanPhone) {
         return NextResponse.json(
           {
             success: false,
             code: "STUDENT_NOT_FOUND",
             requiresRegistration: true,
+            suggestedClass: vluInfo.suggestedClass || "",
             message: isEnglish
-              ? `ID "${cleanStudentCode}" is not in the directory yet. Please enter your full name to register and check in.`
-              : `Mã "${cleanStudentCode}" chưa có trong danh sách. Vui lòng nhập Họ và tên bên dưới để tạo hồ sơ tạm và điểm danh.`,
+              ? `ID "${cleanStudentCode}" is not in the directory yet. Please enter your Full name, Class/Unit, and Phone number to submit for approval and check in.`
+              : `Mã "${cleanStudentCode}" chưa có trong danh sách. Vui lòng nhập Họ tên, Lớp/Đơn vị và Số điện thoại để gửi duyệt hồ sơ và điểm danh.`,
           },
           { status: 404 }
         );
@@ -123,6 +128,7 @@ export async function handleQrVerify(req: NextRequest) {
             success: false,
             code: "INVALID_FULL_NAME",
             requiresRegistration: true,
+            suggestedClass: vluInfo.suggestedClass || "",
             message: isEnglish
               ? "Please enter a valid full name (2–100 characters)."
               : "Vui lòng nhập Họ và tên hợp lệ (từ 2 đến 100 ký tự).",
@@ -131,13 +137,45 @@ export async function handleQrVerify(req: NextRequest) {
         );
       }
 
-      const vluInfo = parseVluStudentInfo(cleanStudentCode);
+      if (cleanClassName.length < 2 || cleanClassName.length > 60) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "INVALID_CLASS_NAME",
+            requiresRegistration: true,
+            suggestedClass: vluInfo.suggestedClass || "",
+            message: isEnglish
+              ? "Please enter your Class or Department/Unit (e.g. K29CNTT16, Guest)."
+              : "Vui lòng nhập Lớp hoặc Đơn vị công tác (vd: K29CNTT16, Giảng viên, Khách).",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!/^\+?\d{9,11}$/.test(cleanPhone)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "INVALID_PHONE",
+            requiresRegistration: true,
+            suggestedClass: vluInfo.suggestedClass || "",
+            message: isEnglish
+              ? "Please enter a valid phone number (9–11 digits)."
+              : "Vui lòng nhập Số điện thoại hợp lệ (9–11 chữ số).",
+          },
+          { status: 400 }
+        );
+      }
+
+      // qrVersion = 0 đánh dấu hồ sơ tự đăng ký đang Chờ duyệt (chưa cấp thẻ QR cá nhân)
       student = await prisma.student.create({
         data: {
           studentCode: cleanStudentCode,
           fullName: cleanFullName,
           email: vluInfo.defaultEmail,
-          className: vluInfo.suggestedClass,
+          className: cleanClassName,
+          phone: cleanPhone,
+          qrVersion: 0,
           isActive: true,
         },
       });
@@ -145,7 +183,7 @@ export async function handleQrVerify(req: NextRequest) {
       await recordAuditLog({
         action: "STUDENT_CREATE",
         target: `${cleanFullName} (${cleanStudentCode})`,
-        detail: "Tự đăng ký hồ sơ lần đầu qua Trạm QR động",
+        detail: `Tự đăng ký (Chờ duyệt) qua Trạm QR động • Lớp: ${cleanClassName} • SĐT: ${cleanPhone}`,
       });
     }
 
