@@ -368,9 +368,28 @@ function MobileCheckinContent() {
                       required
                       value={className}
                       onChange={(e) => setClassName(e.target.value)}
-                      placeholder={lang === "en" ? "e.g. K29CNTT16, Lecturer, Guest" : "VD: K29CNTT16, Giảng viên, Khách"}
+                      placeholder={lang === "en" ? "Enter class (e.g. K29CNTT16) or pick below" : "Nhập lớp (VD: K29CNTT16) hoặc chọn nhanh bên dưới"}
                       className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-900 placeholder:text-gray-400 outline-none transition"
                     />
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {(lang === "en" ? ["Lecturer", "Guest"] : ["Giảng viên", "Khách ngoài"]).map((preset) => {
+                        const active = className.trim().toLowerCase() === preset.toLowerCase();
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setClassName(preset)}
+                            className={`px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                              active
+                                ? "bg-red-700 text-white border-red-700"
+                                : "bg-white text-slate-700 border-gray-300 hover:border-red-400 hover:text-red-700"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-700 block mb-1">
