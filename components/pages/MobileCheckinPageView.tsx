@@ -2,14 +2,13 @@
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import Link from "next/link";
 import { soundFX } from "@/lib/audio";
 import {
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  Home,
   MapPin,
+  QrCode,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
@@ -49,8 +48,16 @@ function MobileCheckinContent() {
         const savedCode = localStorage.getItem("vlu_saved_student_code");
         if (savedCode) setStudentCode(savedCode);
       }
+
+      // Giữ nguyên màn hình xác nhận nếu người dùng reload lại trang sau khi đã điểm danh thành công
+      if (token) {
+        const savedResult = sessionStorage.getItem(`vlu_checkin_result_${token}`);
+        if (savedResult) {
+          setResult(JSON.parse(savedResult));
+        }
+      }
     } catch {}
-  }, [user]);
+  }, [user, token]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,6 +194,9 @@ function MobileCheckinContent() {
       setClassName("");
       setPhone("");
       setResult(data);
+      try {
+        sessionStorage.setItem(`vlu_checkin_result_${token}`, JSON.stringify(data));
+      } catch {}
     } catch (err: any) {
       soundFX.playWarning();
       if (err && typeof err.code === "number") {
@@ -222,27 +232,32 @@ function MobileCheckinContent() {
     <div className="min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col items-center justify-center px-4 py-6 font-sans overflow-x-hidden">
       <div className="w-full max-w-md space-y-4">
         {/* HEADER */}
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-red-700">
-              {lang === "en" ? "Van Lang University • FIT" : "Khoa CNTT • Đại học Văn Lang"}
-            </p>
-            <h1 className="text-xl font-bold text-slate-900 mt-0.5">
-              {lang === "en" ? "Lab Shift Check-in" : "Điểm danh trực phòng Lab"}
-            </h1>
-          </div>
-          <Link
-            href="/"
-            className="p-2 rounded-xl bg-white border border-gray-200 text-slate-500 hover:text-slate-900 transition"
-            title={lang === "en" ? "Home" : "Trang chủ"}
-          >
-            <Home className="h-4 w-4" />
-          </Link>
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-red-700">
+            {lang === "en" ? "Van Lang University • FIT" : "Khoa CNTT • Đại học Văn Lang"}
+          </p>
+          <h1 className="text-xl font-bold text-slate-900 mt-0.5">
+            {lang === "en" ? "Lab Shift Check-in" : "Điểm danh trực phòng Lab"}
+          </h1>
         </div>
 
         {/* CARD CHÍNH */}
         <div className="bg-white rounded-2xl border border-gray-200 p-5 sm:p-6 shadow-xs">
-          {result ? (
+          {!token && !result ? (
+            <div className="py-6 text-center space-y-3">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-700">
+                <QrCode className="h-6 w-6" />
+              </div>
+              <p className="text-sm font-bold text-slate-900">
+                {lang === "en" ? "Scan the Lab QR code to check in" : "Quét mã QR tại phòng Lab để điểm danh"}
+              </p>
+              <p className="text-xs text-slate-500">
+                {lang === "en"
+                  ? "Please use your phone camera to scan the dynamic QR code displayed on the Lab screen."
+                  : "Vui lòng mở Camera điện thoại quét trực tiếp mã QR động đang hiển thị trên màn hình phòng Lab."}
+              </p>
+            </div>
+          ) : result ? (
             <div className="space-y-4">
               <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900">
                 <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -287,13 +302,11 @@ function MobileCheckinContent() {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setResult(null)}
-                className="w-full py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-slate-800 font-semibold text-xs transition cursor-pointer"
-              >
-                {lang === "en" ? "Done" : "Hoàn tất"}
-              </button>
+              <p className="text-center text-xs text-slate-500 pt-1">
+                {lang === "en"
+                  ? "Attendance recorded. You can safely close this page."
+                  : "Đã ghi nhận điểm danh thành công. Bạn có thể đóng trang này."}
+              </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
