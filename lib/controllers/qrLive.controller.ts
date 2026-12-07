@@ -18,8 +18,6 @@ export async function handleQrLive() {
             student: {
               select: {
                 fullName: true,
-                studentCode: true,
-                email: true,
               },
             },
             labRoom: {
@@ -40,7 +38,6 @@ export async function handleQrLive() {
     const formattedLogs = logs.map((log) => ({
       id: log.id,
       studentName: log.dutySchedule?.student?.fullName || "Người tham gia",
-      studentCode: log.dutySchedule?.student?.studentCode || log.scannedBarcode,
       checkInTime: log.checkInTime,
       checkOutTime: log.checkOutTime,
       scanMethod: log.scanMethod,
