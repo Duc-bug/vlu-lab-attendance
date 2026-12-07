@@ -64,7 +64,7 @@ if (!fs.existsSync(caKey) || !fs.existsSync(caCert)) {
       "x509_extensions=v3_ca",
       "prompt=no",
       "[dn]",
-      "CN=VLU FITLab Local CA",
+      "CN=VLU Lab Local CA",
       "O=Van Lang University FIT",
       "[v3_ca]",
       "basicConstraints=critical,CA:TRUE",
@@ -113,7 +113,7 @@ execFileSync(openssl, [
   "-out",
   serverCsr,
   "-subj",
-  "/CN=localhost/O=VLU FITLab Local",
+  "/CN=localhost/O=VLU Lab Local",
 ], { stdio: "inherit" });
 
 execFileSync(openssl, [

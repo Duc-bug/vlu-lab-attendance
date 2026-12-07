@@ -12,7 +12,7 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:seed": "prisma db seed",
-    "setup:fitlab": "cp .env.example .env && npx prisma generate && npx prisma db push && npx prisma db seed"
+    "setup:db": "npx prisma generate && npx prisma db push && npx prisma db seed"
   },
   "prisma": {
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
