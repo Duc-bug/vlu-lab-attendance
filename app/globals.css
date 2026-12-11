@@ -14,15 +14,30 @@ body {
   min-height: 100vh;
 }
 
-/* Custom print media styles for A4 label stickers */
+/* Custom print media styles for A4 label stickers & dashboard reports */
 @media print {
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   @page {
     margin: 10mm;
     size: A4 portrait;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 }
 
@@ -44,6 +59,10 @@ body {
 }
 
 /* Dark theme support toggled from Settings */
+.vlu-logo-dark {
+  display: none;
+}
+
 @media screen {
   html[data-theme="dark"] {
     filter: invert(0.92) hue-rotate(180deg);
@@ -52,19 +71,16 @@ body {
 
   html[data-theme="dark"] img,
   html[data-theme="dark"] video,
-  html[data-theme="dark"] canvas {
+  html[data-theme="dark"] canvas,
+  html[data-theme="dark"] .qr-code-preserve {
     filter: invert(1) hue-rotate(180deg);
   }
-}
 
-.vlu-logo-dark {
-  display: none;
-}
+  html[data-theme="dark"] .vlu-logo-light {
+    display: none;
+  }
 
-html[data-theme="dark"] .vlu-logo-light {
-  display: none;
-}
-
-html[data-theme="dark"] .vlu-logo-dark {
-  display: block;
+  html[data-theme="dark"] .vlu-logo-dark {
+    display: block;
+  }
 }

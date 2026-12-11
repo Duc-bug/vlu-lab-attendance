@@ -66,19 +66,22 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ success: false, message: messages.nameRequired }, { status: 400 });
+    }
     const fullName = typeof body?.fullName === "string" ? body.fullName.trim() : "";
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const phoneInput = typeof body?.phone === "string" ? body.phone.trim() : body?.phone == null ? "" : "invalid";
     const phone = normalizePhone(phoneInput);
 
-    if (!fullName) {
+    if (!fullName || fullName.length > 120) {
       return NextResponse.json({ success: false, message: messages.nameRequired }, { status: 400 });
     }
-    if (!isValidEmail(email)) {
+    if (email.length > 190 || !isValidEmail(email)) {
       return NextResponse.json({ success: false, message: messages.invalidEmail }, { status: 400 });
     }
-    if (phone && !isValidVietnamPhone(phone)) {
+    if (phone && (phone.length > 20 || !isValidVietnamPhone(phone))) {
       return NextResponse.json({ success: false, message: messages.invalidPhone }, { status: 400 });
     }
 

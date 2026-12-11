@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error("GET /api/audit-logs error:", error);
     return NextResponse.json(
-      { success: false, message: "Không thể tải nhật ký thao tác: " + error.message },
+      { success: false, message: "Không thể tải nhật ký thao tác. Vui lòng thử lại." },
       { status: 500 }
     );
   }

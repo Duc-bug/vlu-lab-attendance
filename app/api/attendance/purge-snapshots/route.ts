@@ -29,12 +29,13 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const rawDays = Number(body?.retentionDays);
     const retentionDays =
-      Number.isFinite(rawDays) && rawDays > 0 ? Math.floor(rawDays) : 0;
+      Number.isFinite(rawDays) && rawDays > 0 ? Math.min(3650, Math.floor(rawDays)) : 0;
 
     const { purgedCount, cutoffDate } = await purgeExpiredSnapshots(retentionDays);
 
     await recordAuditLog({
       req,
+      actor: auth.user,
       action: "PURGE_SNAPSHOTS",
       target: `Dọn ${purgedCount} ảnh chụp webcam`,
       detail: cutoffDate
@@ -52,8 +53,9 @@ export async function POST(req: NextRequest) {
           : "Không có ảnh chụp webcam nào cần dọn dẹp.",
     });
   } catch (error: any) {
+    console.error("POST /api/attendance/purge-snapshots error:", error);
     return NextResponse.json(
-      { success: false, message: error?.message || "Lỗi khi dọn ảnh điểm danh cũ." },
+      { success: false, message: "Lỗi khi dọn ảnh điểm danh cũ." },
       { status: 500 }
     );
   }

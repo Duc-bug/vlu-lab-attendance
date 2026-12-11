@@ -130,6 +130,10 @@ function ScanStationContent() {
   const html5QrCodeRef = useRef<any>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const lastScannedTimeRef = useRef<{ [code: string]: number }>({});
+  const stationAbortRef = useRef<AbortController | null>(null);
+  const stationInFlightRef = useRef<boolean>(false);
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   // Tính định dạng thời gian rõ ràng (không dùng số thập phân giờ như 0.01 giờ)
   const formatFriendlyDuration = (checkIn: string, checkOut?: string | null) => {
@@ -175,11 +179,19 @@ function ScanStationContent() {
     return () => clearInterval(timer);
   }, [lang]);
 
-  // 2. Tải danh sách Logs gần đây (tự động đồng bộ mỗi 5s)
-  const fetchStationData = useCallback(async () => {
+  // 2. Tải danh sách Logs gần đây (tự động đồng bộ mỗi 5s khi tab đang hiển thị)
+  const fetchStationData = useCallback(async (options?: { skipIfInFlight?: boolean }) => {
+    if (options?.skipIfInFlight && stationInFlightRef.current) return;
+
+    stationAbortRef.current?.abort();
+    const controller = new AbortController();
+    stationAbortRef.current = controller;
+    stationInFlightRef.current = true;
+
     try {
       const res = await fetch(getAssetPath("/api/attendance/scan"), {
         credentials: "include",
+        signal: controller.signal,
         headers: {
           ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
           ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
@@ -187,18 +199,62 @@ function ScanStationContent() {
         },
       });
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.success) {
         setRecentLogs(data.logs || []);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") return;
       console.error("Lỗi nạp dữ liệu:", err);
+    } finally {
+      if (stationAbortRef.current === controller) {
+        stationInFlightRef.current = false;
+      }
     }
   }, [user?.id, user?.username, user?.email]);
 
   useEffect(() => {
-    fetchStationData();
-    const interval = setInterval(fetchStationData, 5000);
-    return () => clearInterval(interval);
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      intervalId = setInterval(() => {
+        if (document.visibilityState === "hidden") return;
+        fetchStationData({ skipIfInFlight: true });
+      }, 5000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+        stationAbortRef.current?.abort();
+      } else {
+        fetchStationData();
+        startPolling();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") {
+      fetchStationData();
+      startPolling();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      stationAbortRef.current?.abort();
+      stationAbortRef.current = null;
+      stationInFlightRef.current = false;
+    };
   }, [fetchStationData]);
 
   // 3. Chụp Snapshot khuôn mặt từ thẻ video của html5-qrcode
@@ -357,12 +413,23 @@ function ScanStationContent() {
     };
 
     async function startCameraScanner() {
+      const currentLang = langRef.current;
       try {
         if (typeof window !== "undefined" && !window.isSecureContext) {
           setErrorMessage(
-            lang === "en"
-              ? "Camera access requires HTTPS or localhost. Please use manual Student ID entry."
-              : "Trình duyệt yêu cầu kết nối an toàn HTTPS hoặc localhost để bật Camera. Bạn có thể nhập MSSV thủ công bên dưới."
+            currentLang === "en"
+              ? "Camera access requires a secure HTTPS connection (or localhost). Please open this page via HTTPS, or use a USB barcode scanner / Dynamic QR station."
+              : "Trình duyệt yêu cầu kết nối bảo mật HTTPS (hoặc localhost) để bật Camera. Vui lòng truy cập qua HTTPS, hoặc dùng máy quét mã vạch USB / chuyển sang Trạm QR động."
+          );
+          setCameraActive(false);
+          return;
+        }
+
+        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+          setErrorMessage(
+            currentLang === "en"
+              ? "This browser does not support Camera access. Please use Chrome, Edge, or Safari over HTTPS, or use a USB barcode scanner."
+              : "Trình duyệt hiện tại không hỗ trợ truy cập Camera. Vui lòng mở bằng Chrome, Edge hoặc Safari qua HTTPS, hoặc dùng máy quét mã vạch USB."
           );
           setCameraActive(false);
           return;
@@ -458,10 +525,42 @@ function ScanStationContent() {
           return;
         }
         setCameraActive(true);
+        setErrorMessage(null);
       } catch (err) {
         if (!isCancelled) console.warn("Lỗi khởi động camera:", err);
         releaseCamera();
-        if (!isCancelled) setCameraActive(false);
+        if (!isCancelled) {
+          setCameraActive(false);
+          const errLang = langRef.current;
+          const errName = typeof err === "object" && err !== null && "name" in err ? String((err as any).name) : "";
+          const errText = `${errName} ${typeof err === "string" ? err : (err as any)?.message || ""}`.toLowerCase();
+
+          if (errText.includes("notallowed") || errText.includes("permission") || errText.includes("denied")) {
+            setErrorMessage(
+              errLang === "en"
+                ? "Camera permission was denied. Please click the camera/lock icon in the browser address bar to allow Camera access, then reload this page."
+                : "Quyền truy cập Camera đã bị từ chối. Vui lòng bấm vào biểu tượng ổ khóa/Camera trên thanh địa chỉ trình duyệt để chọn Cho phép, sau đó tải lại trang."
+            );
+          } else if (errText.includes("notfound") || errText.includes("devicesnotfound") || errText.includes("no camera") || errText.includes("requested device not found")) {
+            setErrorMessage(
+              errLang === "en"
+                ? "No camera was detected on this device. Please connect a webcam, or use a USB barcode scanner / Dynamic QR station."
+                : "Không tìm thấy thiết bị Camera. Vui lòng kiểm tra kết nối webcam, hoặc dùng máy quét mã vạch USB / chuyển sang Trạm QR động."
+            );
+          } else if (errText.includes("notreadable") || errText.includes("trackstart") || errText.includes("in use") || errText.includes("could not start video source")) {
+            setErrorMessage(
+              errLang === "en"
+                ? "Camera is currently in use by another app or tab. Please close other apps using the camera and reload the page."
+                : "Camera đang được ứng dụng hoặc tab khác sử dụng. Vui lòng đóng các ứng dụng đang chiếm camera rồi tải lại trang."
+            );
+          } else {
+            setErrorMessage(
+              errLang === "en"
+                ? "Unable to start Camera. Please check camera permissions and HTTPS connection, or use a USB barcode scanner / Dynamic QR station."
+                : "Không thể khởi động Camera. Vui lòng kiểm tra quyền truy cập camera và kết nối HTTPS, hoặc dùng máy quét mã vạch USB / chuyển sang Trạm QR động."
+            );
+          }
+        }
       }
     }
 

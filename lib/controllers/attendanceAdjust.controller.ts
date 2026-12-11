@@ -43,7 +43,15 @@ export async function handleAttendanceAdjustPatch(
   }
 
   try {
+    const logId = typeof params?.id === "string" ? params.id.trim() : "";
+    if (!logId || logId.length > 100) {
+      return NextResponse.json({ success: false, message: "Mã lượt điểm danh không hợp lệ." }, { status: 400 });
+    }
+
     const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ success: false, message: "Dữ liệu gửi lên không hợp lệ." }, { status: 400 });
+    }
     const checkOutTimeValue = body?.checkOutTime;
     const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
 
@@ -69,56 +77,98 @@ export async function handleAttendanceAdjustPatch(
       return NextResponse.json({ success: false, message: "Giờ ra không đúng định dạng ISO." }, { status: 400 });
     }
 
-    const log = await prisma.attendanceLog.findUnique({
-      where: { id: params.id },
+    const initialLog = await prisma.attendanceLog.findUnique({
+      where: { id: logId },
       include: { dutySchedule: { include: { student: true } } },
     });
-    if (!log) {
+    if (!initialLog) {
       return NextResponse.json({ success: false, message: "Không tìm thấy lượt điểm danh." }, { status: 404 });
     }
 
-    if (isValidSession(log)) {
-      return NextResponse.json({ success: false, message: "Lượt này đã hợp lệ, không cần sửa giờ ra." }, { status: 400 });
-    }
-    if (!log.checkInTime) {
-      return NextResponse.json({ success: false, message: "Lượt này không có giờ vào để đối chiếu." }, { status: 400 });
-    }
+    const studentLockKey = `attendance:student:${initialLog.dutySchedule.studentId}`;
+    const txResult = await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${studentLockKey})::bigint)`;
 
-    const checkInTime = new Date(log.checkInTime);
-    if (checkOutTime.getTime() <= checkInTime.getTime()) {
-      return NextResponse.json({ success: false, message: "Giờ ra phải sau giờ vào." }, { status: 400 });
-    }
-    if (getLabDateKey(checkOutTime) !== getLabDateKey(checkInTime)) {
-      return NextResponse.json({ success: false, message: "Giờ ra phải cùng ngày Lab với giờ vào." }, { status: 400 });
-    }
-    if (checkOutTime.getTime() > Date.now()) {
-      return NextResponse.json({ success: false, message: "Giờ ra không được ở tương lai." }, { status: 400 });
-    }
+        const log = await tx.attendanceLog.findUnique({
+          where: { id: logId },
+          include: { dutySchedule: { include: { student: true } } },
+        });
+        if (!log) {
+          return {
+            response: NextResponse.json({ success: false, message: "Không tìm thấy lượt điểm danh." }, { status: 404 }),
+          };
+        }
 
-    const durationMs = checkOutTime.getTime() - checkInTime.getTime();
-    if (durationMs > MAX_SESSION_HOURS * 60 * 60 * 1000) {
-      return NextResponse.json({ success: false, message: `Thời lượng không được vượt quá ${MAX_SESSION_HOURS} giờ.` }, { status: 400 });
-    }
+        if (isValidSession(log)) {
+          return {
+            response: NextResponse.json({ success: false, message: "Lượt này đã hợp lệ, không cần sửa giờ ra." }, { status: 400 }),
+          };
+        }
+        if (!log.checkInTime) {
+          return {
+            response: NextResponse.json({ success: false, message: "Lượt này không có giờ vào để đối chiếu." }, { status: 400 }),
+          };
+        }
 
-    const totalHours = Math.round((durationMs / 3600000) * 100) / 100;
-    await prisma.attendanceLog.update({
-      where: { id: log.id },
-      data: {
-        checkOutTime,
-        totalHours,
-        attendanceStatus: "ADJUSTED",
+        const checkInTime = new Date(log.checkInTime);
+        if (checkOutTime.getTime() <= checkInTime.getTime()) {
+          return {
+            response: NextResponse.json({ success: false, message: "Giờ ra phải sau giờ vào." }, { status: 400 }),
+          };
+        }
+        if (getLabDateKey(checkOutTime) !== getLabDateKey(checkInTime)) {
+          return {
+            response: NextResponse.json({ success: false, message: "Giờ ra phải cùng ngày Lab với giờ vào." }, { status: 400 }),
+          };
+        }
+        if (checkOutTime.getTime() > Date.now()) {
+          return {
+            response: NextResponse.json({ success: false, message: "Giờ ra không được ở tương lai." }, { status: 400 }),
+          };
+        }
+
+        const durationMs = checkOutTime.getTime() - checkInTime.getTime();
+        if (durationMs > MAX_SESSION_HOURS * 60 * 60 * 1000) {
+          return {
+            response: NextResponse.json({ success: false, message: `Thời lượng không được vượt quá ${MAX_SESSION_HOURS} giờ.` }, { status: 400 }),
+          };
+        }
+
+        const totalHours = Math.round((durationMs / 3600000) * 100) / 100;
+        await tx.attendanceLog.update({
+          where: { id: log.id },
+          data: {
+            checkOutTime,
+            totalHours,
+            attendanceStatus: "ADJUSTED",
+          },
+        });
+
+        return {
+          adjusted: {
+            logId: log.id,
+            previousCheckOutTime: log.checkOutTime,
+            studentCode: log.dutySchedule.student.studentCode,
+          },
+        };
       },
-    });
+      { maxWait: 5000, timeout: 15000 }
+    );
 
-    const student = log.dutySchedule.student;
+    if ("response" in txResult && txResult.response) {
+      return txResult.response;
+    }
+
+    const { logId: adjustedLogId, previousCheckOutTime, studentCode } = txResult.adjusted!;
     await recordAuditLog({
       req,
       actor: auth.user,
       action: "ATTENDANCE_ADJUST",
-      target: log.id,
+      target: adjustedLogId,
       detail: [
-        `MSSV: ${student.studentCode}`,
-        `Giờ ra: ${log.checkOutTime ? formatAuditDateTime(new Date(log.checkOutTime)) : "chưa có"} → ${formatAuditDateTime(checkOutTime)}`,
+        `MSSV: ${studentCode}`,
+        `Giờ ra: ${previousCheckOutTime ? formatAuditDateTime(new Date(previousCheckOutTime)) : "chưa có"} → ${formatAuditDateTime(checkOutTime)}`,
         `Lý do: ${reason}`,
       ].join(" • "),
     });
@@ -126,6 +176,6 @@ export async function handleAttendanceAdjustPatch(
     return NextResponse.json({ success: true, message: "Đã cập nhật giờ ra cho lượt điểm danh." });
   } catch (error: any) {
     console.error("PATCH /api/attendance/logs/[id] error:", error);
-    return NextResponse.json({ success: false, message: "Không thể sửa giờ ra: " + error.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Không thể sửa giờ ra. Vui lòng thử lại." }, { status: 500 });
   }
 }
