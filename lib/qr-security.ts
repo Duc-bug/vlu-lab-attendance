@@ -65,10 +65,12 @@ export function verifyQrSessionToken(token: string): {
     .update(payloadBase64)
     .digest("base64url");
 
-  // So sánh an toàn chống timing attack
+  // So sánh an toàn chống timing attack (so sánh độ dài theo byte UTF-8 tránh RangeError)
+  const signatureBuf = Buffer.from(signature, "utf8");
+  const expectedSignatureBuf = Buffer.from(expectedSignature, "utf8");
   const isSignatureValid =
-    signature.length === expectedSignature.length &&
-    crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature));
+    signatureBuf.length === expectedSignatureBuf.length &&
+    crypto.timingSafeEqual(signatureBuf, expectedSignatureBuf);
 
   if (!isSignatureValid) {
     return { valid: false, error: "Chữ ký bảo mật mã QR không hợp lệ hoặc đã bị can thiệp!" };
@@ -80,6 +82,16 @@ export function verifyQrSessionToken(token: string): {
     const jsonString = Buffer.from(payloadBase64, "base64url").toString("utf8");
     payload = JSON.parse(jsonString);
   } catch (err) {
+    return { valid: false, error: "Dữ liệu payload của mã QR bị hỏng!" };
+  }
+
+  if (
+    !payload ||
+    typeof payload.labCode !== "string" ||
+    typeof payload.sessionId !== "string" ||
+    typeof payload.expiresAt !== "number" ||
+    !Number.isFinite(payload.expiresAt)
+  ) {
     return { valid: false, error: "Dữ liệu payload của mã QR bị hỏng!" };
   }
 
@@ -174,9 +186,11 @@ export function verifyPersonalQrToken(qrText: string): {
     .digest("hex")
     .slice(0, 16);
 
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedSigBuf = Buffer.from(expectedSig, "utf8");
   if (
-    sig.length !== expectedSig.length ||
-    !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))
+    sigBuf.length !== expectedSigBuf.length ||
+    !crypto.timingSafeEqual(sigBuf, expectedSigBuf)
   ) {
     return {
       valid: false,

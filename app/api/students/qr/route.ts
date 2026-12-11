@@ -19,9 +19,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const studentId = (req.nextUrl.searchParams.get("studentId") || "").trim();
-    const ttlDays = Math.max(0, Number(req.nextUrl.searchParams.get("ttlDays") || "0") || 0);
+    const rawTtl = Number(req.nextUrl.searchParams.get("ttlDays") || "0");
+    const ttlDays = Number.isFinite(rawTtl) ? Math.min(3650, Math.max(0, Math.floor(rawTtl))) : 0;
 
-    if (!studentId) {
+    if (!studentId || studentId.length > 100) {
       return NextResponse.json({ success: false, message: "Thiếu studentId!" }, { status: 400 });
     }
 
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error("QR GET error:", error);
     return NextResponse.json(
-      { success: false, message: "Lỗi tạo mã QR: " + error.message },
+      { success: false, message: "Lỗi tạo mã QR. Vui lòng thử lại." },
       { status: 500 }
     );
   }
@@ -75,13 +76,20 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
-    const studentId = String(body?.studentId || "").trim();
-    const action = String(body?.action || "SEND_EMAIL").toUpperCase();
-    const ttlDays = Math.max(0, Number(body?.ttlDays || 0) || 0);
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ success: false, message: "Dữ liệu gửi lên không hợp lệ!" }, { status: 400 });
+    }
+    const studentId = typeof body?.studentId === "string" ? body.studentId.trim() : "";
+    const action = typeof body?.action === "string" ? body.action.trim().toUpperCase() : "SEND_EMAIL";
+    if (action !== "SEND_EMAIL" && action !== "REISSUE") {
+      return NextResponse.json({ success: false, message: "Hành động không hợp lệ!" }, { status: 400 });
+    }
+    const rawTtl = Number(body?.ttlDays || 0);
+    const ttlDays = Number.isFinite(rawTtl) ? Math.min(3650, Math.max(0, Math.floor(rawTtl))) : 0;
     const shouldSendEmail = action === "SEND_EMAIL" || Boolean(body?.sendEmail);
 
-    if (!studentId) {
+    if (!studentId || studentId.length > 100) {
       return NextResponse.json({ success: false, message: "Thiếu studentId!" }, { status: 400 });
     }
 
@@ -171,7 +179,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("QR POST error:", error);
     return NextResponse.json(
-      { success: false, message: "Lỗi xử lý Thẻ QR: " + error.message },
+      { success: false, message: "Lỗi xử lý Thẻ QR. Vui lòng thử lại." },
       { status: 500 }
     );
   }

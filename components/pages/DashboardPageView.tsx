@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import * as XLSX from "xlsx";
 import {
   FileSpreadsheet,
@@ -262,10 +262,21 @@ function DashboardContent() {
     previousDefaultManualNote.current = t.dashboard.forgotCardNote;
   }, [t.dashboard.forgotCardNote]);
 
-  const loadDashboard = async () => {
+  const dashboardAbortRef = useRef<AbortController | null>(null);
+  const dashboardInFlightRef = useRef(false);
+
+  const loadDashboard = useCallback(async (options?: { skipIfInFlight?: boolean }) => {
+    if (options?.skipIfInFlight && dashboardInFlightRef.current) return;
+
+    dashboardAbortRef.current?.abort();
+    const controller = new AbortController();
+    dashboardAbortRef.current = controller;
+    dashboardInFlightRef.current = true;
+
     try {
       const res = await fetch(getAssetPath("/api/dashboard"), {
         credentials: "include",
+        signal: controller.signal,
         headers: {
           ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
           ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
@@ -273,23 +284,67 @@ function DashboardContent() {
         },
       });
       const json = await res.json();
+      if (controller.signal.aborted) return;
       if (!res.ok || !json.success) throw new Error("Dashboard refresh failed");
       setData(json);
       setLoadError(false);
-    } catch {
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") return;
       setLoadError(true);
     } finally {
-      setLoading(false);
+      if (dashboardAbortRef.current === controller) {
+        dashboardInFlightRef.current = false;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
     }
-  };
+  }, [user?.id, user?.email, user?.username]);
 
   useEffect(() => {
-    loadDashboard();
-    // Tự động làm mới dữ liệu mỗi 10 giây
-    const interval = setInterval(loadDashboard, 10000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.username, user?.email]);
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      // Tự động làm mới dữ liệu mỗi 10 giây khi tab đang hiển thị
+      intervalId = setInterval(() => {
+        if (document.visibilityState === "hidden") return;
+        loadDashboard({ skipIfInFlight: true });
+      }, 10000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+        dashboardAbortRef.current?.abort();
+      } else {
+        loadDashboard();
+        startPolling();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") {
+      loadDashboard();
+      startPolling();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      dashboardAbortRef.current?.abort();
+      dashboardAbortRef.current = null;
+      dashboardInFlightRef.current = false;
+    };
+  }, [loadDashboard]);
 
   const handleForceCheckout = async (logId: string, studentName: string) => {
     if (!confirm(`${t.dashboard.checkoutConfirm} ${studentName}?`)) return;
@@ -708,8 +763,8 @@ function DashboardContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-gray-900 font-sans p-4 sm:p-6">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-[#F8F9FA] text-gray-900 font-sans p-4 sm:p-6 print:min-h-0 print:bg-white print:p-0">
+      <div className="max-w-7xl mx-auto space-y-6 print:space-y-4">
 
         {/* HEADER BẢNG QUẢN LÝ (Ẩn khi in ấn) */}
         <header className="print:hidden flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-5">
@@ -787,7 +842,7 @@ function DashboardContent() {
         )}
 
         {/* KPI SUMMARY */}
-        <section aria-label={t.dashboard.summaryTitle} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label={t.dashboard.summaryTitle} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
           {[
             { label: t.dashboard.presentCount, value: data?.activeInLab?.length || 0, tone: "text-emerald-700", live: true, today: false },
             { label: t.dashboard.todayLogsCount, value: todayLogs.length, tone: "text-gray-900", live: false, today: true },
@@ -806,7 +861,7 @@ function DashboardContent() {
                 <div className={"mt-1 font-mono text-2xl font-bold " + kpi.tone}>{kpi.value}</div>
               )}
             </>;
-            const className = "rounded-xl border border-gray-200 bg-white p-4 text-left shadow-xs";
+            const className = "rounded-xl border border-gray-200 bg-white p-4 text-left shadow-xs print:p-2.5 print:shadow-none print:break-inside-avoid";
             if (kpi.label === t.dashboard.needsAttention) {
               return <button key={kpi.label} type="button" className={className} onClick={() => {
                 setStatusFilter("MISSING_CHECKOUT");
@@ -962,7 +1017,7 @@ function DashboardContent() {
           </div>
         </section>
         {/* SINGLE HISTORY CARD */}
-        <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-xs sm:p-5 print:break-inside-auto">
+        <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-xs sm:p-5 print:border-0 print:p-0 print:shadow-none print:break-inside-auto">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
             <h2 className="flex items-center gap-2 text-sm font-bold text-gray-900">
               <Clock className="h-4 w-4 text-rose-500" />
@@ -1251,11 +1306,11 @@ function DashboardContent() {
                   </thead>
                   <tbody>
                     {(data?.studentStats || []).map((student: any, index: number) => (
-                      <tr key={student.id || student.studentCode} className="border-b border-gray-200">
+                      <tr key={student.id || student.studentCode} className="border-b border-gray-200 print:break-inside-avoid">
                         <td className="px-2 py-1.5">{index + 1}</td>
-                        <td className="px-2 py-1.5">{student.fullName || t.dashboard.unnamedStudent}</td>
-                        <td className="px-2 py-1.5 font-mono">{student.studentCode}</td>
-                        <td className="px-2 py-1.5">{student.className || "DTH-CNTT"}</td>
+                        <td className="px-2 py-1.5 break-words">{student.fullName || t.dashboard.unnamedStudent}</td>
+                        <td className="px-2 py-1.5 font-mono whitespace-nowrap">{student.studentCode}</td>
+                        <td className="px-2 py-1.5 break-words">{student.className || "DTH-CNTT"}</td>
                         <td className="px-2 py-1.5">{student.totalShifts || 0}</td>
                       </tr>
                     ))}
@@ -1267,30 +1322,30 @@ function DashboardContent() {
             <section className="print:break-inside-auto">
               <h3 className="mb-2 text-sm font-bold text-gray-900">{t.dashboard.logsTableTitle}</h3>
               <div className="overflow-visible">
-                <table className="w-full text-left text-xs text-gray-800">
-                  <thead className="border-b border-gray-300 bg-gray-100 text-[11px] font-semibold text-gray-800">
+                <table className="w-full text-left text-[11px] text-gray-800">
+                  <thead className="border-b border-gray-300 bg-gray-100 text-[10px] font-semibold text-gray-800">
                     <tr>
-                      <th className="px-2 py-2">{t.dashboard.rowNumber}</th>
-                      <th className="px-2 py-2">{t.dashboard.studentNameColumn}</th>
-                      <th className="px-2 py-2">{t.dashboard.studentCodeLabel}</th>
-                      <th className="px-2 py-2">{t.dashboard.dateColumn}</th>
-                      <th className="px-2 py-2">{t.dashboard.checkInTime}</th>
-                      <th className="px-2 py-2">{t.dashboard.checkOutTime}</th>
-                      <th className="px-2 py-2">{t.dashboard.duration}</th>
-                      <th className="px-2 py-2">{t.dashboard.statusColumn}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.rowNumber}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.studentNameColumn}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.studentCodeLabel}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.dateColumn}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.checkInTime}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.checkOutTime}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.duration}</th>
+                      <th className="px-1.5 py-1.5">{t.dashboard.statusColumn}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(data?.allLogs || []).map((log: any, index: number) => (
-                      <tr key={log.id} className="border-b border-gray-200">
-                        <td className="px-2 py-1.5">{index + 1}</td>
-                        <td className="px-2 py-1.5">{log.studentName || t.dashboard.unnamedStudent}</td>
-                        <td className="px-2 py-1.5 font-mono">{log.studentCode}</td>
-                        <td className="px-2 py-1.5">{formatLabDate(log.checkInTime || log.dutyDate)}</td>
-                        <td className="px-2 py-1.5">{log.checkInTime ? formatLabTime(log.checkInTime) : "—"}</td>
-                        <td className="px-2 py-1.5"><CheckOutTimeDisplay log={log} /></td>
-                        <td title={getLogDurationHint(log, t)} className="px-2 py-1.5">{getLogDurationLabel(log, t, lang)}</td>
-                        <td className="whitespace-nowrap px-2 py-1.5"><LogStatusBadge log={log} /></td>
+                      <tr key={log.id} className="border-b border-gray-200 print:break-inside-avoid">
+                        <td className="px-1.5 py-1">{index + 1}</td>
+                        <td className="px-1.5 py-1 break-words">{log.studentName || t.dashboard.unnamedStudent}</td>
+                        <td className="px-1.5 py-1 font-mono whitespace-nowrap">{log.studentCode}</td>
+                        <td className="px-1.5 py-1 whitespace-nowrap">{formatLabDate(log.checkInTime || log.dutyDate)}</td>
+                        <td className="px-1.5 py-1 whitespace-nowrap font-mono">{log.checkInTime ? formatLabTime(log.checkInTime) : "—"}</td>
+                        <td className="px-1.5 py-1 whitespace-nowrap font-mono"><CheckOutTimeDisplay log={log} /></td>
+                        <td title={getLogDurationHint(log, t)} className="px-1.5 py-1 whitespace-nowrap">{getLogDurationLabel(log, t, lang)}</td>
+                        <td className="whitespace-nowrap px-1.5 py-1"><LogStatusBadge log={log} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -1300,7 +1355,7 @@ function DashboardContent() {
           </div>
         </section>
         {/* XÁC NHẬN KHI IN ẤN A4 (TINH GỌN) */}
-        <div className="hidden print:flex justify-end pt-8 pr-12 text-xs">
+        <div className="hidden print:flex print:break-inside-avoid justify-end pt-8 pr-12 text-xs">
           <div className="text-center">
             <div className="text-gray-500">{t.dashboard.printedDate} {new Date().toLocaleDateString(lang === "vi" ? "vi-VN" : "en-US")}</div>
             <div className="font-bold mt-2">{t.dashboard.preparedBy}</div>
@@ -1312,11 +1367,11 @@ function DashboardContent() {
 
       {/* MODAL 1: ĐIỂM DANH BỔ SUNG THỦ CÔNG (KHI SV QUÊN THẺ) */}
       {showManualModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+        <div className="print:hidden fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-white border border-gray-200 rounded-2xl max-w-md w-full p-6 shadow-2xl relative">
             <button
               onClick={() => setShowManualModal(false)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-700"
+              className="absolute top-4 right-4 text-gray-500 hover:text-gray-700"
             >
               <X className="h-5 w-5" />
             </button>
@@ -1327,7 +1382,7 @@ function DashboardContent() {
               </div>
               <div>
                 <h3 className="text-base font-bold text-gray-900">{t.dashboard.manualTitle}</h3>
-                <p className="text-xs text-gray-400">{t.dashboard.manualDescription}</p>
+                <p className="text-xs text-gray-500">{t.dashboard.manualDescription}</p>
               </div>
             </div>
 
@@ -1431,7 +1486,7 @@ function DashboardContent() {
       )}
 
       {adjustmentLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs animate-in fade-in">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs animate-in fade-in">
           <div className="relative max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl">
             <button
               type="button"
@@ -1518,7 +1573,7 @@ function DashboardContent() {
       {previewImage && (
         <div
           onClick={() => setPreviewImage(null)}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          className="print:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
         >
           <div className="bg-white rounded-2xl overflow-hidden max-w-lg w-full p-4 relative space-y-3">
             <div className="flex items-center justify-between border-b pb-2">

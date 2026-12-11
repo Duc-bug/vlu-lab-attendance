@@ -8,6 +8,27 @@ import { recordAuditLog } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
+const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_IMPORT_ROWS = 1000;
+
+function hasValidMagicBytes(buffer: Buffer, fileName: string): boolean {
+  if (buffer.length === 0) return false;
+  if (fileName.endsWith(".pdf")) {
+    return buffer.length >= 5 && buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+  if (fileName.endsWith(".xlsx")) {
+    // OOXML (.xlsx) là định dạng nén ZIP bắt đầu bằng "PK\x03\x04" hoặc "PK\x05\x06"
+    return (
+      buffer.length >= 4 &&
+      buffer[0] === 0x50 &&
+      buffer[1] === 0x4b &&
+      (buffer[2] === 0x03 || buffer[2] === 0x05) &&
+      (buffer[3] === 0x04 || buffer[3] === 0x06)
+    );
+  }
+  return true;
+}
+
 export interface ParsedImportStudent {
   studentCode: string;
   fullName: string;
@@ -244,23 +265,60 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const fileName = file.name.toLowerCase();
-      const buffer = Buffer.from(await file.arrayBuffer());
-      let parsed: ParsedImportStudent[] = [];
+      if (file.size <= 0) {
+        return NextResponse.json(
+          { success: false, message: "Tệp tải lên bị rỗng!" },
+          { status: 400 }
+        );
+      }
 
-      if (fileName.endsWith(".pdf")) {
-        parsed = await parsePdfRows(buffer);
-      } else if (
-        fileName.endsWith(".xlsx") ||
-        fileName.endsWith(".xls") ||
-        fileName.endsWith(".csv")
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        return NextResponse.json(
+          { success: false, message: "Dung lượng tệp vượt quá giới hạn 10 MB!" },
+          { status: 413 }
+        );
+      }
+
+      const fileName = file.name.toLowerCase();
+      if (
+        !fileName.endsWith(".pdf") &&
+        !fileName.endsWith(".xlsx") &&
+        !fileName.endsWith(".xls") &&
+        !fileName.endsWith(".csv")
       ) {
-        parsed = parseExcelRows(buffer);
-      } else {
         return NextResponse.json(
           {
             success: false,
             message: "Định dạng tệp không hỗ trợ! Chỉ chấp nhận .pdf, .xlsx, .xls hoặc .csv.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      if (!hasValidMagicBytes(buffer, fileName)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Nội dung tệp không khớp với định dạng khai báo (.pdf / .xlsx)!",
+          },
+          { status: 400 }
+        );
+      }
+
+      let parsed: ParsedImportStudent[] = [];
+
+      if (fileName.endsWith(".pdf")) {
+        parsed = await parsePdfRows(buffer);
+      } else {
+        parsed = parseExcelRows(buffer);
+      }
+
+      if (parsed.length > MAX_IMPORT_ROWS) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Tệp chứa quá nhiều dòng (${parsed.length}). Mỗi lần nhập tối đa ${MAX_IMPORT_ROWS} sinh viên.`,
           },
           { status: 400 }
         );
@@ -297,7 +355,14 @@ export async function POST(req: NextRequest) {
     }
 
     // Lưu hàng loạt danh sách đã kiểm tra (JSON)
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, message: "Dữ liệu gửi lên không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
     const rawStudents = Array.isArray(body?.students) ? body.students : [];
     if (rawStudents.length === 0) {
       return NextResponse.json(
@@ -305,17 +370,41 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (rawStudents.length > MAX_IMPORT_ROWS) {
+      return NextResponse.json(
+        { success: false, message: `Mỗi lần lưu tối đa ${MAX_IMPORT_ROWS} sinh viên!` },
+        { status: 400 }
+      );
+    }
 
     const savedStudents = [];
     for (const row of rawStudents) {
-      const code = String(row?.studentCode || "").trim();
-      const fullName = String(row?.fullName || "").trim();
-      if (!code || !fullName) continue;
+      if (!row || typeof row !== "object") continue;
+      const code = typeof row.studentCode === "string" ? row.studentCode.trim() : "";
+      const fullName = typeof row.fullName === "string" ? row.fullName.trim() : "";
+      if (
+        !code ||
+        code.length < 3 ||
+        code.length > 32 ||
+        !/^[A-Za-z0-9._-]+$/.test(code) ||
+        !fullName ||
+        fullName.length < 2 ||
+        fullName.length > 120
+      ) {
+        continue;
+      }
 
       const vluInfo = parseVluStudentInfo(code, fullName);
-      const email = String(row?.email || "").trim().toLowerCase() || vluInfo.defaultEmail;
-      const phone = String(row?.phone || "").trim() || null;
-      const className = String(row?.className || "").trim() || vluInfo.suggestedClass;
+      const rawEmail = typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
+      const email =
+        rawEmail && rawEmail.length <= 190 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
+          ? rawEmail
+          : vluInfo.defaultEmail;
+      const rawPhone = typeof row.phone === "string" ? row.phone.trim() : "";
+      const phone = rawPhone && rawPhone.length <= 20 ? rawPhone : null;
+      const rawClassName = typeof row.className === "string" ? row.className.trim() : "";
+      const className =
+        rawClassName && rawClassName.length <= 60 ? rawClassName : vluInfo.suggestedClass;
 
       const upserted = await prisma.student.upsert({
         where: { studentCode: code },
@@ -363,7 +452,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Students import error:", error);
     return NextResponse.json(
-      { success: false, message: "Lỗi xử lý nhập danh sách: " + error.message },
+      { success: false, message: "Lỗi xử lý nhập danh sách. Vui lòng kiểm tra tệp và thử lại." },
       { status: 500 }
     );
   }

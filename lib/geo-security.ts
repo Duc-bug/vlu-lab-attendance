@@ -60,12 +60,39 @@ export function verifyVluLocation(
     };
   }
 
+  if (
+    typeof userLat !== "number" ||
+    typeof userLng !== "number" ||
+    !Number.isFinite(userLat) ||
+    !Number.isFinite(userLng) ||
+    userLat < -90 ||
+    userLat > 90 ||
+    userLng < -180 ||
+    userLng > 180
+  ) {
+    return {
+      isValid: false,
+      distanceMeters: -1,
+      formattedDistance: "Không xác định",
+      error: "Tọa độ GPS không hợp lệ! Vui lòng cấp lại quyền định vị GPS trên điện thoại.",
+    };
+  }
+
   const distance = calculateDistanceInMeters(
     userLat,
     userLng,
     VLU_MAIN_CAMPUS_COORDS.latitude,
     VLU_MAIN_CAMPUS_COORDS.longitude
   );
+
+  if (!Number.isFinite(distance)) {
+    return {
+      isValid: false,
+      distanceMeters: -1,
+      formattedDistance: "Không xác định",
+      error: "Không thể xác định khoảng cách GPS hợp lệ.",
+    };
+  }
 
   const formattedDistance =
     distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${distance} mét`;

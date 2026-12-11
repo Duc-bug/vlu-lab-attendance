@@ -37,6 +37,12 @@ export default function QrStationPageView() {
   const [recentLogs, setRecentLogs] = useState<any[]>([]);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const lastLogIdRef = useRef<string | null>(null);
+  const qrAbortRef = useRef<AbortController | null>(null);
+  const qrInFlightRef = useRef<boolean>(false);
+  const liveAbortRef = useRef<AbortController | null>(null);
+  const liveInFlightRef = useRef<boolean>(false);
+  const qrExpiresAtRef = useRef<number>(0);
+  const totalTtlRef = useRef<number>(30);
 
   useEffect(() => {
     const updateTime = () => {
@@ -57,50 +63,91 @@ export default function QrStationPageView() {
         })
       );
     };
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stopClock = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startClock = () => {
+      stopClock();
+      updateTime();
+      timer = setInterval(updateTime, 1000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopClock();
+      } else {
+        startClock();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") {
+      startClock();
+    } else {
+      updateTime();
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      stopClock();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [lang]);
 
-  const fetchNewQrToken = useCallback(async () => {
+  const fetchNewQrToken = useCallback(async (options?: { skipIfInFlight?: boolean }) => {
+    if (options?.skipIfInFlight && qrInFlightRef.current) return;
+
+    qrAbortRef.current?.abort();
+    const controller = new AbortController();
+    qrAbortRef.current = controller;
+    qrInFlightRef.current = true;
     setIsRefreshing(true);
+
     try {
-      const res = await fetch(getAssetPath("/api/qr/session?labCode=LAB-A518"));
+      const res = await fetch(getAssetPath("/api/qr/session?labCode=LAB-A518"), {
+        signal: controller.signal,
+      });
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.success) {
         const ttl = data.ttl || 20;
+        totalTtlRef.current = ttl;
+        qrExpiresAtRef.current = Date.now() + ttl * 1000;
         setQrSession(data);
         setTotalTtl(ttl);
         setSecondsLeft(ttl);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") return;
       console.error("Lỗi cấp phát QR session:", err);
+      // Thử lại sau 5 giây nếu gặp lỗi mạng tạm thời
+      qrExpiresAtRef.current = Date.now() + 5000;
     } finally {
-      setIsRefreshing(false);
+      if (qrAbortRef.current === controller) {
+        qrInFlightRef.current = false;
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
-  useEffect(() => {
-    fetchNewQrToken();
-  }, [fetchNewQrToken]);
+  const fetchLiveLogs = useCallback(async (options?: { skipIfInFlight?: boolean }) => {
+    if (options?.skipIfInFlight && liveInFlightRef.current) return;
 
-  useEffect(() => {
-    const countdownTimer = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          fetchNewQrToken();
-          return totalTtl;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(countdownTimer);
-  }, [fetchNewQrToken, totalTtl]);
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    liveInFlightRef.current = true;
 
-  const fetchLiveLogs = useCallback(async () => {
     try {
-      const res = await fetch(getAssetPath("/api/qr/live"));
+      const res = await fetch(getAssetPath("/api/qr/live"), {
+        signal: controller.signal,
+      });
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.success && data.logs) {
         if (data.logs.length > 0) {
           const newest = data.logs[0];
@@ -112,16 +159,89 @@ export default function QrStationPageView() {
         }
         setRecentLogs(data.logs);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (controller.signal.aborted || err?.name === "AbortError") return;
       console.error("Lỗi live feed:", err);
+    } finally {
+      if (liveAbortRef.current === controller) {
+        liveInFlightRef.current = false;
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchLiveLogs();
-    const interval = setInterval(fetchLiveLogs, 3500);
-    return () => clearInterval(interval);
-  }, [fetchLiveLogs]);
+    let countdownTimer: ReturnType<typeof setInterval> | null = null;
+    let liveInterval: ReturnType<typeof setInterval> | null = null;
+
+    const stopPolling = () => {
+      if (countdownTimer !== null) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+      if (liveInterval !== null) {
+        clearInterval(liveInterval);
+        liveInterval = null;
+      }
+    };
+
+    const tickCountdown = () => {
+      if (document.visibilityState === "hidden") return;
+      if (!qrExpiresAtRef.current) return;
+
+      const remaining = Math.ceil((qrExpiresAtRef.current - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setSecondsLeft(0);
+        fetchNewQrToken({ skipIfInFlight: true });
+      } else {
+        setSecondsLeft(Math.min(totalTtlRef.current, remaining));
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      countdownTimer = setInterval(tickCountdown, 1000);
+      liveInterval = setInterval(() => {
+        if (document.visibilityState === "hidden") return;
+        fetchLiveLogs({ skipIfInFlight: true });
+      }, 3500);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+        qrAbortRef.current?.abort();
+        liveAbortRef.current?.abort();
+      } else {
+        fetchLiveLogs();
+        const remainingMs = qrExpiresAtRef.current - Date.now();
+        if (!qrExpiresAtRef.current || remainingMs <= 2000) {
+          fetchNewQrToken();
+        } else {
+          setSecondsLeft(Math.min(totalTtlRef.current, Math.ceil(remainingMs / 1000)));
+        }
+        startPolling();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") {
+      fetchNewQrToken();
+      fetchLiveLogs();
+      startPolling();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      qrAbortRef.current?.abort();
+      qrAbortRef.current = null;
+      qrInFlightRef.current = false;
+      liveAbortRef.current?.abort();
+      liveAbortRef.current = null;
+      liveInFlightRef.current = false;
+    };
+  }, [fetchNewQrToken, fetchLiveLogs]);
 
   const formatDuration = (checkIn: string, checkOut?: string | null) => {
     if (!checkOut) {
@@ -243,7 +363,7 @@ export default function QrStationPageView() {
               </span>
               <button
                 type="button"
-                onClick={fetchNewQrToken}
+                onClick={() => fetchNewQrToken()}
                 disabled={isRefreshing}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-xs font-medium text-slate-600 transition cursor-pointer disabled:opacity-50"
               >
@@ -252,7 +372,7 @@ export default function QrStationPageView() {
               </button>
             </div>
 
-            <div className="p-4 bg-white rounded-2xl border border-gray-200">
+            <div className="qr-code-preserve p-4 bg-white rounded-2xl border border-gray-200">
               {qrSession?.checkInUrl ? (
                 <QRCodeSVG
                   value={qrSession.checkInUrl}

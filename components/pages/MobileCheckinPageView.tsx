@@ -108,8 +108,8 @@ function MobileCheckinContent() {
       soundFX.playWarning();
       setErrorMsg(
         lang === "en"
-          ? "Browser requires HTTPS to request GPS permission. Please open via the HTTPS link."
-          : "Trình duyệt yêu cầu kết nối HTTPS để bật định vị GPS. Vui lòng truy cập qua link HTTPS của hệ thống."
+          ? "Browser requires a secure HTTPS connection to access GPS. Please open the check-in link via HTTPS (https://) instead of HTTP."
+          : "Trình duyệt yêu cầu kết nối bảo mật HTTPS để cấp quyền định vị GPS. Vui lòng truy cập qua đường dẫn HTTPS (https://) thay vì HTTP."
       );
       return;
     }
@@ -118,8 +118,8 @@ function MobileCheckinContent() {
       soundFX.playWarning();
       setErrorMsg(
         lang === "en"
-          ? "Your browser does not support GPS location."
-          : "Trình duyệt của bạn không hỗ trợ định vị GPS."
+          ? "Your browser does not support GPS location. Please open the QR link with Chrome or Safari."
+          : "Trình duyệt của bạn không hỗ trợ định vị GPS. Vui lòng mở liên kết QR bằng Chrome hoặc Safari."
       );
       return;
     }
@@ -141,13 +141,33 @@ function MobileCheckinContent() {
       if (cached && Date.now() - cached.at < 60_000) {
         coords = { lat: cached.lat, lng: cached.lng };
       } else {
-        coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-            (err) => reject(err),
-            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-          );
-        });
+        const requestPosition = (options: PositionOptions) =>
+          new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+              (err) => reject(err),
+              options
+            );
+          });
+
+        try {
+          coords = await requestPosition({
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0,
+          });
+        } catch (geoErr: any) {
+          // Trong phòng Lab kín, GPS vệ tinh dễ yếu/timeout (code 2 hoặc 3) -> tự động fallback định vị mạng/Wi-Fi
+          if (geoErr && (geoErr.code === 2 || geoErr.code === 3)) {
+            coords = await requestPosition({
+              enableHighAccuracy: false,
+              timeout: 10000,
+              maximumAge: 30000,
+            });
+          } else {
+            throw geoErr;
+          }
+        }
         lastCoordsRef.current = { ...coords, at: Date.now() };
       }
 
@@ -203,20 +223,26 @@ function MobileCheckinContent() {
         if (err.code === 1) {
           setErrorMsg(
             lang === "en"
-              ? "GPS permission was denied. Please allow location access in your browser settings and try again."
-              : "Bạn đã từ chối quyền định vị GPS. Vui lòng cho phép truy cập vị trí trong trình duyệt rồi bấm lại."
+              ? "GPS permission was denied. Please allow Location access in your browser settings (lock/AA icon in the address bar → Location → Allow) and phone Location Services, then try again."
+              : "Bạn đã từ chối quyền định vị GPS. Vui lòng mở quyền Vị trí trong cài đặt trình duyệt (biểu tượng ổ khóa/AA trên thanh địa chỉ → Vị trí → Cho phép) và bật Dịch vụ định vị trên điện thoại rồi thử lại."
+          );
+        } else if (err.code === 2) {
+          setErrorMsg(
+            lang === "en"
+              ? "GPS signal is weak or unavailable indoors. Please turn on Wi-Fi and Location Services, step closer to a window or hallway, and try again."
+              : "Tín hiệu GPS yếu hoặc không xác định được trong phòng kín. Vui lòng bật Wi-Fi và Dịch vụ định vị trên điện thoại, di chuyển gần cửa sổ hoặc cửa ra vào phòng Lab rồi thử lại."
           );
         } else if (err.code === 3) {
           setErrorMsg(
             lang === "en"
-              ? "GPS request timed out. Please turn on Location Services and try again."
-              : "Hết thời gian lấy vị trí GPS. Vui lòng bật Dịch vụ định vị trên điện thoại và thử lại."
+              ? "GPS request timed out (weak indoor signal). Please turn on Wi-Fi & Location Services, move closer to a window or door, and tap confirm again."
+              : "Hết thời gian lấy tín hiệu GPS (tín hiệu yếu trong phòng kín). Vui lòng bật Wi-Fi & Dịch vụ định vị, di chuyển gần cửa sổ hoặc cửa phòng Lab rồi bấm xác nhận lại."
           );
         } else {
           setErrorMsg(
             lang === "en"
-              ? "Unable to determine your GPS location. Please try again."
-              : "Không thể xác định tọa độ GPS hiện tại. Vui lòng thử lại."
+              ? "Unable to determine your GPS location. Please enable Wi-Fi and Location Services, then try again."
+              : "Không thể xác định tọa độ GPS hiện tại. Vui lòng bật Wi-Fi và Dịch vụ định vị rồi thử lại."
           );
         }
       } else {
