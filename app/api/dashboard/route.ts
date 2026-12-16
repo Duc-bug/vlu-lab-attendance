@@ -7,7 +7,7 @@ export async function GET(req: NextRequest) {
   if (!("user" in auth)) {
     return NextResponse.json({ success: false, message: auth.message }, { status: auth.status });
   }
-  return handleDashboardGet(req);
+  return handleDashboardGet(req, auth.user);
 }
 
 export async function POST(req: NextRequest) {
@@ -56,5 +56,5 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return handleManualAttendanceCreate(req);
+  return handleManualAttendanceCreate(req, auth.user);
 }

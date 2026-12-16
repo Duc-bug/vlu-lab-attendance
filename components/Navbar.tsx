@@ -97,7 +97,7 @@ export default function Navbar() {
 
   return (
     <>
-    <nav className="sticky top-0 z-40 border-b border-gray-200 bg-white px-4 py-2.5 font-sans sm:px-6">
+    <nav className="print:hidden sticky top-0 z-40 border-b border-gray-200 bg-white px-4 py-2.5 font-sans sm:px-6">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
         {/* LOGO TRƯỜNG ĐẠI HỌC VĂN LANG */}
         <Link href="/" className="flex items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2">

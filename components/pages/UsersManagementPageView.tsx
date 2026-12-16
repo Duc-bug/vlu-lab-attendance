@@ -17,16 +17,22 @@ import {
   X,
   Trash2,
   AlertCircle,
+  Eye,
+  EyeOff,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { useLanguage } from "@/lib/language-context";
+import { getAssetPath } from "@/lib/asset-path";
 
 function UsersManagementContent() {
   const { user, role: userRole } = useAuth();
   const { lang, t } = useLanguage();
   const copy = t.usersPage;
   const [users, setUsers] = useState<any[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
 
@@ -52,47 +58,89 @@ function UsersManagementContent() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState("LECTURER");
-  const [password, setPassword] = useState("123456");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const resetAddForm = () => {
+    setStudentCode("");
+    setFullName("");
+    setEmail("");
+    setPhone("");
+    setRole("LECTURER");
+    setPassword("");
+    setShowPassword(false);
+  };
+
+  const closeAddModal = () => {
+    setShowAddModal(false);
+    resetAddForm();
+  };
+
   const loadUsers = async () => {
+    setLoadingUsers(true);
+    setLoadError(null);
     try {
-      const res = await fetch("/api/users");
-      const json = await res.json();
-      if (json.success) {
-        setUsers(json.users || []);
+      const res = await fetch(getAssetPath("/api/users"), {
+        credentials: "include",
+        headers: { "Accept-Language": lang },
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        if (res.status === 401 || res.status === 403) {
+          setLoadError(
+            lang === "en"
+              ? "Your session has expired or you do not have permission. Please sign in again."
+              : json?.message || "Phiên đăng nhập đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
+          );
+        } else {
+          setLoadError(
+            lang === "en"
+              ? "Unable to load accounts. Please try again."
+              : json?.message || "Không thể tải danh sách tài khoản. Vui lòng thử lại."
+          );
+        }
+        return;
       }
+      setUsers(json.users || []);
     } catch (e) {
       console.error(e);
+      setLoadError(
+        lang === "en"
+          ? "Unable to connect to the server to load accounts."
+          : "Không thể kết nối máy chủ để tải danh sách tài khoản."
+      );
+    } finally {
+      setLoadingUsers(false);
     }
   };
 
   useEffect(() => {
     loadUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/users", {
+      const res = await fetch(getAssetPath("/api/users"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({ studentCode, fullName, email, phone, role, password }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setShowAddModal(false);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         const addedName = fullName;
-        setStudentCode("");
-        setFullName("");
-        setEmail("");
-        setPhone("");
-        setPassword("123456");
+        closeAddModal();
         loadUsers();
         showToast(`${copy.created} ${addedName}`, "success");
       } else {
-        showToast(`${copy.error} ${lang === "en" ? "Unable to create the account." : data.message}`, "error");
+        showToast(`${copy.error} ${data?.message || (lang === "en" ? "Unable to create the account." : "Không thể tạo tài khoản.")}`, "error");
       }
     } catch (err: any) {
       showToast(`${copy.connectionError} ${lang === "en" ? "Unable to reach the server." : err.message}`, "error");
@@ -107,9 +155,13 @@ function UsersManagementContent() {
       : `${copy.confirmDelete} "${name}"?`;
     if (!confirm(confirmText)) return;
     try {
-      const res = await fetch(`/api/users?id=${id}`, { method: "DELETE" });
-      const data = await res.json();
-      if (data.success) {
+      const res = await fetch(getAssetPath(`/api/users?id=${encodeURIComponent(id)}`), {
+        method: "DELETE",
+        credentials: "include",
+        headers: { "Accept-Language": lang },
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         loadUsers();
         showToast(
           isPendingReject
@@ -118,7 +170,7 @@ function UsersManagementContent() {
           "info"
         );
       } else {
-        showToast(`${copy.error} ${lang === "en" ? "Unable to delete the account." : data.message}`, "error");
+        showToast(`${copy.error} ${data?.message || (lang === "en" ? "Unable to delete the account." : "Không thể xóa tài khoản.")}`, "error");
       }
     } catch (err: any) {
       showToast(`${copy.deleteError} ${lang === "en" ? "Unable to delete the account." : err.message}`, "error");
@@ -137,20 +189,24 @@ function UsersManagementContent() {
     if (!confirm(`${confirmation} "${name}"?`)) return;
     setActionLoadingId(id);
     try {
-      const res = await fetch("/api/users", {
+      const res = await fetch(getAssetPath("/api/users"), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({ id, isActive: nextActive }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         loadUsers();
         showToast(
           isFromPending ? `${copy.approved} ${name}` : nextActive ? `${copy.unlockedSuccess} ${name}` : `${copy.lockedSuccess} ${name}`,
           nextActive ? "success" : "info"
         );
       } else {
-        showToast(`${copy.error} ${lang === "en" ? "Unable to update the account." : data.message}`, "error");
+        showToast(`${copy.error} ${data?.message || (lang === "en" ? "Unable to update the account." : "Không thể cập nhật tài khoản.")}`, "error");
       }
     } catch (err: any) {
       showToast(`${copy.connectionError} ${lang === "en" ? "Unable to reach the server." : err.message}`, "error");
@@ -303,8 +359,30 @@ function UsersManagementContent() {
           </div>
         </div>
 
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadUsers}
+              disabled={loadingUsers}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingUsers ? "animate-spin" : ""}`} />
+              <span>{lang === "en" ? "Retry" : "Thử lại"}</span>
+            </button>
+          </div>
+        )}
+
         {/* USERS GRID */}
-        {filteredUsers.length === 0 ? (
+        {loadingUsers && users.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm text-xs text-gray-500">
+            {lang === "en" ? "Loading accounts..." : "Đang tải danh sách tài khoản..."}
+          </div>
+        ) : filteredUsers.length === 0 ? (
           <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm space-y-3">
             <Shield className="h-10 w-10 text-gray-300 mx-auto" />
             <h3 className="text-sm font-bold text-gray-700">{copy.noAccounts}</h3>
@@ -453,7 +531,7 @@ function UsersManagementContent() {
           <div className="bg-white border border-gray-200 rounded-2xl max-w-md w-full p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3 mb-4">
               <h3 className="text-base font-bold text-gray-900">{copy.add}</h3>
-              <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-700">
+              <button type="button" onClick={closeAddModal} className="text-gray-400 hover:text-gray-700">
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -521,19 +599,32 @@ function UsersManagementContent() {
 
               <div>
                 <label className="text-gray-700 font-medium block mb-1">{copy.initialPassword}</label>
-                <input
-                  type="text"
-                  placeholder="123456"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-gray-900 font-mono focus:outline-none focus:border-red-500 focus:bg-white"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder={lang === "en" ? "At least 6 characters" : "Nhập mật khẩu (tối thiểu 6 ký tự)"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-300 rounded-lg pl-3 pr-9 py-2 text-gray-900 font-mono focus:outline-none focus:border-red-500 focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? t.passwordDialog.hidePassword : t.passwordDialog.showPassword}
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-gray-500 hover:text-gray-800 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={closeAddModal}
                   className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer"
                 >
                   {copy.cancel}

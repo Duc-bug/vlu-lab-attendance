@@ -8,6 +8,19 @@ const nextConfig = {
   },
   basePath: basePath,
   assetPrefix: basePath,
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), geolocation=(self)" },
+        ],
+      },
+    ];
+  },
   webpack: (config) => {
     config.resolve.fallback = { fs: false, path: false };
     return config;

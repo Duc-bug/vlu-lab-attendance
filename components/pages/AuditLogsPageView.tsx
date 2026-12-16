@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Filter, History, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Filter, History, RefreshCw, Search } from "lucide-react";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { getAssetPath } from "@/lib/asset-path";
 import { useLanguage } from "@/lib/language-context";
@@ -107,6 +107,11 @@ const ACTION_META: Record<string, { label: string; group: string; badgeClass: st
     group: "USER",
     badgeClass: "bg-teal-50 text-teal-700 border-teal-200",
   },
+  PURGE_SNAPSHOTS: {
+    label: "Purge webcam snapshots",
+    group: "ATTENDANCE",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
+  },
 };
 
 function localizeAuditRole(role: string, t: ReturnType<typeof useLanguage>["t"]): string {
@@ -204,23 +209,50 @@ function localizeAuditDetail(action: string, detail: string | null, t: ReturnTyp
   return localized.replace(/\b(ADMIN|LECTURER|STAFF|SYSTEM|PENDING)\b/g, (role) => localizeAuditRole(role, t));
 }
 
+const AUDIT_PAGE_SIZE = 25;
+
 function AuditLogsContent() {
   const { lang, t } = useLanguage();
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [groupFilter, setGroupFilter] = useState("ALL");
+  const [currentPage, setCurrentPage] = useState(1);
 
   const loadLogs = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const res = await fetch(getAssetPath("/api/audit-logs"));
-      const json = await res.json();
-      if (json.success && Array.isArray(json.logs)) {
-        setLogs(json.logs);
+      const res = await fetch(getAssetPath("/api/audit-logs"), {
+        credentials: "include",
+        headers: { "Accept-Language": lang },
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !Array.isArray(json.logs)) {
+        if (res.status === 401 || res.status === 403) {
+          setLoadError(
+            lang === "en"
+              ? "Your session has expired or you do not have permission. Please sign in again."
+              : json?.message || "Phiên đăng nhập đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
+          );
+        } else {
+          setLoadError(
+            lang === "en"
+              ? "Unable to load audit logs. Please try again."
+              : json?.message || "Không thể tải nhật ký thao tác. Vui lòng thử lại."
+          );
+        }
+        return;
       }
+      setLogs(json.logs);
     } catch (err) {
       console.error("Failed to load audit logs:", err);
+      setLoadError(
+        lang === "en"
+          ? "Unable to connect to the server to load audit logs."
+          : "Không thể kết nối máy chủ để tải nhật ký thao tác."
+      );
     } finally {
       setLoading(false);
     }
@@ -228,7 +260,12 @@ function AuditLogsContent() {
 
   useEffect(() => {
     loadLogs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, groupFilter]);
 
   const filteredLogs = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -248,6 +285,13 @@ function AuditLogsContent() {
       );
     });
   }, [logs, searchTerm, groupFilter, lang, t]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / AUDIT_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedLogs = useMemo(() => {
+    const start = (safePage - 1) * AUDIT_PAGE_SIZE;
+    return filteredLogs.slice(start, start + AUDIT_PAGE_SIZE);
+  }, [filteredLogs, safePage]);
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] text-gray-900 font-sans p-4 sm:p-6">
@@ -303,6 +347,24 @@ function AuditLogsContent() {
           </div>
         </div>
 
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadLogs}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>{lang === "en" ? "Retry" : "Thử lại"}</span>
+            </button>
+          </div>
+        )}
+
         {/* BẢNG NHẬT KÝ */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
@@ -317,8 +379,8 @@ function AuditLogsContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredLogs.length > 0 ? (
-                  filteredLogs.map((log) => {
+                {paginatedLogs.length > 0 ? (
+                  paginatedLogs.map((log) => {
                     const meta = ACTION_META[log.action] || {
                       label: log.action,
                       badgeClass: "bg-gray-100 text-gray-700 border-gray-200",
@@ -357,6 +419,40 @@ function AuditLogsContent() {
               </tbody>
             </table>
           </div>
+          {filteredLogs.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2.5 text-xs text-gray-600">
+              <span>
+                {lang === "en"
+                  ? `Showing ${(safePage - 1) * AUDIT_PAGE_SIZE + 1}–${Math.min(safePage * AUDIT_PAGE_SIZE, filteredLogs.length)} of ${filteredLogs.length}`
+                  : `Hiển thị ${(safePage - 1) * AUDIT_PAGE_SIZE + 1}–${Math.min(safePage * AUDIT_PAGE_SIZE, filteredLogs.length)} / ${filteredLogs.length} dòng`}
+              </span>
+              {totalPages > 1 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>{lang === "en" ? "Prev" : "Trước"}</span>
+                  </button>
+                  <span className="px-2 font-mono font-semibold text-gray-800">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>{lang === "en" ? "Next" : "Sau"}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

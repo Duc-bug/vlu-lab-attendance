@@ -68,16 +68,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const res = await fetch("/api/auth/me", { credentials: "include" });
         if (cancelled) return;
         if (res.ok) {
           const data = await res.json().catch(() => null);
           if (data?.success && data.user && (data.user.role === "ADMIN" || data.user.role === "LECTURER")) {
             setUser(data.user);
             localStorage.setItem("vlu_auth_user", JSON.stringify(data.user));
+          } else if (parsed) {
+            localStorage.removeItem("vlu_auth_user");
+            setUser(null);
           }
-        } else if (res.status === 401 && parsed) {
-          // Cookie phiên đã hết hạn (sau 7 ngày) → xóa localStorage cũ để tránh hiển thị danh sách trống 0
+        } else if ((res.status === 401 || res.status === 403) && parsed) {
+          // Cookie phiên đã hết hạn hoặc không hợp lệ → xóa localStorage cũ để tránh hiển thị danh sách trống 0
           localStorage.removeItem("vlu_auth_user");
           setUser(null);
         }
@@ -98,13 +101,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ identifier: identifier.trim(), password }),
       });
 
-      const data = await res.json();
-      if (!data.success) {
-        return { success: false, message: data.message || "Đăng nhập thất bại!" };
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        return { success: false, message: data?.message || "Đăng nhập thất bại!" };
       }
 
       setUser(data.user);
@@ -129,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } catch (e) {
     } finally {
       setUser(null);

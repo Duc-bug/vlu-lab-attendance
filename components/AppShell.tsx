@@ -101,12 +101,12 @@ function SignedInLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <div className="flex min-h-[calc(100dvh-53px)]">
-        <aside className="sticky top-[53px] hidden h-[calc(100dvh-53px)] w-64 shrink-0 border-r border-gray-200 bg-white lg:block">
+      <div className="flex min-h-[calc(100dvh-53px)] print:block print:min-h-0">
+        <aside className="print:hidden sticky top-[53px] hidden h-[calc(100dvh-53px)] w-64 shrink-0 border-r border-gray-200 bg-white lg:block">
           <Sidebar />
         </aside>
         <div className="min-w-0 flex-1">
-          <div className="border-b border-gray-200 bg-white px-4 py-2 lg:hidden">
+          <div className="print:hidden border-b border-gray-200 bg-white px-4 py-2 lg:hidden">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}

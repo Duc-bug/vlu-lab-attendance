@@ -41,20 +41,21 @@ interface StudentBulkImportModalProps {
   onImported: () => void;
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export default function StudentBulkImportModal({
-  userId,
-  userEmail,
-  username,
   onClose,
   onImported,
 }: StudentBulkImportModalProps) {
   const { lang, t } = useLanguage();
   const copy = t.bulkImport;
-  const staffHeaders: Record<string, string> = {
-    ...(userId ? { "x-vlu-user-id": userId } : {}),
-    ...(userEmail ? { "x-vlu-user-email": userEmail } : {}),
-    ...(username ? { "x-vlu-username": username } : {}),
-  };
   const [step, setStep] = useState<"UPLOAD" | "PREVIEW" | "DONE">("UPLOAD");
   const [parsing, setParsing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export default function StudentBulkImportModal({
   const [summary, setSummary] = useState<{
     savedCount: number;
     emailedCount: number;
+    failedQrCount: number;
     emailNotice: string;
     cards: SavedQrCard[];
   } | null>(null);
@@ -106,15 +108,16 @@ export default function StudentBulkImportModal({
 
       const res = await fetch(getAssetPath("/api/students/import"), {
         method: "POST",
-        headers: staffHeaders,
+        credentials: "include",
+        headers: { "Accept-Language": lang },
         body: formData,
       });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.students)) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && Array.isArray(data.students)) {
         setPreviewList(data.students);
         setStep("PREVIEW");
       } else {
-        setErrorMsg(lang === "en" ? "Unable to read the student list file." : data.message || "Không thể đọc tệp danh sách.");
+        setErrorMsg(lang === "en" ? "Unable to read the student list file." : data?.message || "Không thể đọc tệp danh sách.");
       }
     } catch (err: any) {
       setErrorMsg(lang === "en" ? "Unable to upload the file." : "Lỗi tải tệp: " + err.message);
@@ -143,15 +146,16 @@ export default function StudentBulkImportModal({
     try {
       const saveRes = await fetch(getAssetPath("/api/students/import"), {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...staffHeaders,
+          "Accept-Language": lang,
         },
         body: JSON.stringify({ action: "save", students: previewList }),
       });
-      const saveData = await saveRes.json();
-      if (!saveData.success) {
-        setErrorMsg(lang === "en" ? "Unable to save the student list." : saveData.message || "Lỗi lưu danh sách sinh viên!");
+      const saveData = await saveRes.json().catch(() => null);
+      if (!saveRes.ok || !saveData?.success) {
+        setErrorMsg(lang === "en" ? "Unable to save the student list." : saveData?.message || "Lỗi lưu danh sách sinh viên!");
         setProcessing(false);
         return;
       }
@@ -159,6 +163,7 @@ export default function StudentBulkImportModal({
       const savedStudents: any[] = saveData.students || [];
       const cards: SavedQrCard[] = [];
       let emailedCount = 0;
+      let failedQrCount = 0;
       let lastNotice = "";
 
       for (let i = 0; i < savedStudents.length; i++) {
@@ -170,59 +175,72 @@ export default function StudentBulkImportModal({
           : lang === "en" ? `Creating QR card (${i + 1}/${savedStudents.length}): ${sv.fullName}...` : `Đang tạo thẻ QR (${i + 1}/${savedStudents.length}): ${sv.fullName}...`
         );
 
-        if (autoSendEmail) {
-          const qrRes = await fetch(getAssetPath("/api/students/qr"), {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...staffHeaders,
-            },
-            body: JSON.stringify({
-              studentId: sv.id,
-              action: "SEND_EMAIL",
-              ttlDays,
-            }),
-          });
-          const qrData = await qrRes.json();
-          if (qrData.success) {
-            cards.push({
-              studentCode: sv.studentCode,
-              fullName: sv.fullName,
-              className: sv.className || "CNTT",
-              qrVersion: qrData.qrVersion || 1,
-              qrDataUrl: qrData.qrDataUrl,
+        try {
+          if (autoSendEmail) {
+            const qrRes = await fetch(getAssetPath("/api/students/qr"), {
+              method: "POST",
+              credentials: "include",
+              headers: {
+                "Content-Type": "application/json",
+                "Accept-Language": lang,
+              },
+              body: JSON.stringify({
+                studentId: sv.id,
+                action: "SEND_EMAIL",
+                ttlDays,
+              }),
             });
-            if (qrData.emailResult?.sent) {
-              emailedCount++;
-            } else if (qrData.emailResult?.message) {
-              lastNotice = qrData.emailResult.message;
+            const qrData = await qrRes.json().catch(() => null);
+            if (qrRes.ok && qrData?.success) {
+              cards.push({
+                studentCode: sv.studentCode,
+                fullName: sv.fullName,
+                className: sv.className || "CNTT",
+                qrVersion: qrData.qrVersion || 1,
+                qrDataUrl: qrData.qrDataUrl,
+              });
+              if (qrData.emailResult?.sent) {
+                emailedCount++;
+              } else if (qrData.emailResult?.message) {
+                lastNotice = qrData.emailResult.message;
+              }
+            } else {
+              failedQrCount++;
+            }
+            // Giãn nhịp 300ms giữa các email để tránh bị chặn rate-limit
+            if (i < savedStudents.length - 1) {
+              await new Promise((r) => setTimeout(r, 300));
+            }
+          } else {
+            const qrRes = await fetch(
+              getAssetPath(`/api/students/qr?studentId=${encodeURIComponent(sv.id)}&ttlDays=${ttlDays}`),
+              {
+                credentials: "include",
+                headers: { "Accept-Language": lang },
+              }
+            );
+            const qrData = await qrRes.json().catch(() => null);
+            if (qrRes.ok && qrData?.success) {
+              cards.push({
+                studentCode: sv.studentCode,
+                fullName: sv.fullName,
+                className: sv.className || "CNTT",
+                qrVersion: qrData.qrVersion || 1,
+                qrDataUrl: qrData.qrDataUrl,
+              });
+            } else {
+              failedQrCount++;
             }
           }
-          // Giãn nhịp 300ms giữa các email để tránh bị chặn rate-limit
-          if (i < savedStudents.length - 1) {
-            await new Promise((r) => setTimeout(r, 300));
-          }
-        } else {
-          const qrRes = await fetch(
-            getAssetPath(`/api/students/qr?studentId=${encodeURIComponent(sv.id)}&ttlDays=${ttlDays}`),
-            { headers: staffHeaders }
-          );
-          const qrData = await qrRes.json();
-          if (qrData.success) {
-            cards.push({
-              studentCode: sv.studentCode,
-              fullName: sv.fullName,
-              className: sv.className || "CNTT",
-              qrVersion: qrData.qrVersion || 1,
-              qrDataUrl: qrData.qrDataUrl,
-            });
-          }
+        } catch {
+          failedQrCount++;
         }
       }
 
       setSummary({
         savedCount: savedStudents.length,
         emailedCount,
+        failedQrCount,
         emailNotice: lastNotice,
         cards,
       });
@@ -244,17 +262,18 @@ export default function StudentBulkImportModal({
     }
 
     const cardsHtml = summary.cards
-      .map(
-        (c) => `
+      .map((c) => {
+        const safeQr = typeof c.qrDataUrl === "string" && c.qrDataUrl.startsWith("data:image/") ? c.qrDataUrl : "";
+        return `
         <div class="card">
           <div class="school">${lang === "en" ? "VAN LANG UNIVERSITY • FACULTY OF IT" : "ĐẠI HỌC VĂN LANG • KHOA CNTT"}</div>
-          <img src="${c.qrDataUrl}" alt="${c.studentCode}" />
-          <div class="name">${c.fullName}</div>
-          <div class="code">${lang === "en" ? "Student ID" : "MSSV"}: ${c.studentCode}</div>
-          <div class="meta">${c.className}</div>
+          <img src="${escapeHtml(safeQr)}" alt="${escapeHtml(c.studentCode)}" />
+          <div class="name">${escapeHtml(c.fullName)}</div>
+          <div class="code">${lang === "en" ? "Student ID" : "MSSV"}: ${escapeHtml(c.studentCode)}</div>
+          <div class="meta">${escapeHtml(c.className)}</div>
         </div>
-      `
-      )
+      `;
+      })
       .join("");
 
     printWin.document.write(`
@@ -369,11 +388,11 @@ export default function StudentBulkImportModal({
                 </button>
               </div>
 
-              <div className="border border-gray-200 rounded-xl overflow-hidden max-h-[300px] overflow-y-auto">
-                <table className="w-full text-left">
+              <div className="border border-gray-200 rounded-xl overflow-x-auto max-h-[300px] overflow-y-auto">
+                <table className="w-full min-w-[680px] text-left">
                   <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 sticky top-0">
                     <tr>
-                      <th className="py-2 px-3">MSSV</th>
+                      <th className="py-2 px-3">{lang === "en" ? "ID Code" : "MSSV"}</th>
                       <th className="py-2 px-3">{copy.name}</th>
                       <th className="py-2 px-3">{copy.className}</th>
                       <th className="py-2 px-3">Email</th>
@@ -491,6 +510,13 @@ export default function StudentBulkImportModal({
                   <div className="font-bold text-sm">
                     {lang === "en" ? `Imported ${summary.savedCount} students and created ${summary.cards.length} QR cards!` : `Hoàn tất nhập ${summary.savedCount} sinh viên & tạo ${summary.cards.length} thẻ QR!`}
                   </div>
+                  {summary.failedQrCount > 0 && (
+                    <div className="text-amber-700 font-medium">
+                      {lang === "en"
+                        ? `${summary.failedQrCount} QR card(s) failed to generate. You can reissue them individually in the directory.`
+                        : `Có ${summary.failedQrCount} thẻ QR gặp lỗi khi tạo. Bạn có thể cấp lại riêng lẻ trong Danh sách.`}
+                    </div>
+                  )}
                   {autoSendEmail && (
                     <div>
                       {copy.sent}{" "}

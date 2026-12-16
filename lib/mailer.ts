@@ -8,6 +8,7 @@ export interface SendPersonalQrParams {
   qrToken: string;
   qrVersion: number;
   expiresAtSec?: number;
+  qrBase64Raw?: string;
 }
 
 export interface SendEmailResult {
@@ -146,7 +147,8 @@ export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise
 
   const subject = `[VLU LAB] Thẻ QR Điểm Danh Trực Phòng LAB - ${params.fullName} (${params.studentCode})`;
   const filename = `VLU_QR_${params.studentCode}.png`;
-  const { base64Raw } = await generateQrImageAssets(params.qrToken);
+  const base64Raw =
+    params.qrBase64Raw || (await generateQrImageAssets(params.qrToken)).base64Raw;
   const htmlContent = buildQrEmailHtml(params);
 
   try {
@@ -164,6 +166,7 @@ export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise
         htmlContent,
         attachment: [{ name: filename, content: base64Raw }],
       }),
+      signal: AbortSignal.timeout(10_000),
     });
 
     const resData = await res.json().catch(() => ({}));
@@ -183,11 +186,14 @@ export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise
       message: `Đã gửi Mã QR tới ${emailTo} qua Brevo!`,
     };
   } catch (err: any) {
+    const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
     return {
       sent: false,
       configured: true,
       provider: "BREVO_API",
-      message: `Lỗi kết nối Brevo API: ${err.message}`,
+      message: isTimeout
+        ? "Hết thời gian chờ kết nối Brevo API (10s). Vui lòng thử lại."
+        : `Lỗi kết nối Brevo API: ${err?.message || "Không xác định"}`,
     };
   }
 }

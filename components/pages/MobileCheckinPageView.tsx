@@ -473,7 +473,9 @@ function MobileCheckinContent() {
         </div>
 
         <p className="text-center text-[11px] text-slate-400">
-          Khoa Công nghệ Thông tin • Trường Đại học Văn Lang
+          {lang === "en"
+            ? "Faculty of Information Technology • Van Lang University"
+            : "Khoa Công nghệ Thông tin • Trường Đại học Văn Lang"}
         </p>
       </div>
     </div>
@@ -481,11 +483,12 @@ function MobileCheckinContent() {
 }
 
 export default function MobileCheckinPageView() {
+  const { t } = useLanguage();
   return (
     <Suspense
       fallback={
         <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center text-xs text-slate-500">
-          Đang tải...
+          {t.mobileCheckin.loading}
         </div>
       }
     >
