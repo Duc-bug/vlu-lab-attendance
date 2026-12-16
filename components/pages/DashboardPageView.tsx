@@ -1392,7 +1392,7 @@ function DashboardContent() {
                 <input
                   type="text"
                   required
-                  placeholder="vd: 2373401010100"
+                  placeholder="vd: 2374802010001"
                   value={manualStudentCode}
                   onChange={(e) => setManualStudentCode(e.target.value)}
                   className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-rose-400 font-mono"

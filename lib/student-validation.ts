@@ -27,10 +27,10 @@ export function validateStudentInput(
   const email = trimmedString(input.email);
   const message = (vi: string, en: string) => locale === "en" ? en : vi;
 
-  if ((!studentCode && mode === "edit") || (studentCode && !/^[a-z\d]{4,20}$/i.test(studentCode))) {
+  if (!studentCode || !/^[a-z\d]{4,20}$/i.test(studentCode)) {
     errors.studentCode = studentCode
       ? message("Mã số chỉ gồm chữ và số, dài 4–20 ký tự.", "The ID must contain only letters and numbers and be 4–20 characters long.")
-      : message("Vui lòng nhập mã số sinh viên.", "Enter a student ID.");
+      : message("Vui lòng nhập mã số sinh viên / mã định danh.", "Enter a student or staff ID.");
   }
 
   if (!fullName) {
