@@ -37,13 +37,21 @@ import {
 
 const STUDENT_FIELD_ORDER: StudentInputField[] = ["studentCode", "fullName", "className", "phone", "email"];
 const STUDENT_CLASS_OPTIONS = [
-  { value: "K30CNTT01", label: "Khóa K30 - CNTT 01" },
-  { value: "K29CNTT16", label: "Khóa K29 - CNTT 16" },
-  { value: "K29CNTT01", label: "Khóa K29 - CNTT 01" },
-  { value: "K28CNTT01", label: "Khóa K28 - CNTT 01" },
-  { value: "K27CNTT25", label: "Khóa K27 - CNTT 25" },
-  { value: "K29QKD01", label: "Khóa K29 - QTKD 01" },
-  { value: "KHACH", label: "Khách vãng lai / Khác" },
+  { value: "K30CNTT01", vi: "Khóa K30 - CNTT 01", en: "Cohort K30 - IT 01" },
+  { value: "K29CNTT16", vi: "Khóa K29 - CNTT 16", en: "Cohort K29 - IT 16" },
+  { value: "K29CNTT01", vi: "Khóa K29 - CNTT 01", en: "Cohort K29 - IT 01" },
+  { value: "K28CNTT01", vi: "Khóa K28 - CNTT 01", en: "Cohort K28 - IT 01" },
+  { value: "K27CNTT25", vi: "Khóa K27 - CNTT 25", en: "Cohort K27 - IT 25" },
+  { value: "Giảng viên", vi: "Giảng viên Khoa CNTT", en: "FIT Lecturer" },
+  { value: "Khách ngoài", vi: "Khách ngoài / Đối tác", en: "External Guest" },
+];
+const STUDENT_QUICK_CLASS_PICKS = [
+  { value: "K30CNTT01", vi: "K30CNTT01", en: "K30CNTT01" },
+  { value: "K29CNTT16", vi: "K29CNTT16", en: "K29CNTT16" },
+  { value: "K28CNTT01", vi: "K28CNTT01", en: "K28CNTT01" },
+  { value: "K27CNTT25", vi: "K27CNTT25", en: "K27CNTT25" },
+  { value: "Giảng viên", vi: "Giảng viên", en: "Lecturer" },
+  { value: "Khách ngoài", vi: "Khách ngoài", en: "Guest" },
 ];
 
 async function readJsonSafe(res: Response): Promise<{ data: any | null; status: number }> {
@@ -133,7 +141,9 @@ function StudentFormFields({
   return (
     <>
       <div>
-        <label htmlFor={fieldId("studentCode")} className="mb-1 block font-semibold text-gray-700">{copy.mssv}</label>
+        <label htmlFor={fieldId("studentCode")} className="mb-1 block font-semibold text-gray-700">
+          {prefix === "add" ? copy.mssv.replace(/\s*\*$/, "") : copy.mssv}
+        </label>
         <input
           {...fieldProps("studentCode")}
           type="text"
@@ -143,7 +153,13 @@ function StudentFormFields({
           className={inputClass("studentCode")}
         />
         {fieldError("studentCode")}
-        <span className="mt-0.5 block text-[10px] text-gray-400">{studentCodeHint}</span>
+        <span className="mt-0.5 block text-[10px] text-gray-400">
+          {prefix === "add"
+            ? lang === "en"
+              ? "(Barcode / ID code for scanning — leave blank to auto-generate)"
+              : "(Chuỗi mã vạch / mã định danh dùng quét điểm danh — để trống sẽ tự tạo mã)"
+            : studentCodeHint}
+        </span>
       </div>
 
       <div>
@@ -169,7 +185,7 @@ function StudentFormFields({
             <input
               {...fieldProps("className")}
               type="text"
-              placeholder="vd: K29CNTT16, K30CNTT01..."
+              placeholder={lang === "en" ? "e.g. K29CNTT16, Lecturer..." : "vd: K29CNTT16, Giảng viên..."}
               value={String(values.className ?? "")}
               onFocus={() => setClassOptionsOpen(true)}
               onClick={() => setClassOptionsOpen(true)}
@@ -193,38 +209,74 @@ function StudentFormFields({
             >
               <ChevronDown className="h-4 w-4" />
             </button>
-            {classOptionsOpen && (
-              <ul
-                id={`${prefix}-class-options`}
-                role="listbox"
-                className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
-              >
-                {STUDENT_CLASS_OPTIONS.map((option) => (
-                  <li key={option.value} role="option" aria-selected={values.className === option.value}>
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        onChange("className", option.value);
-                        setClassOptionsOpen(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-rose-50 hover:text-rose-700"
-                    >
-                      {lang === "en" ? option.label.replace("Khóa", "Cohort").replace("CNTT", "IT").replace("QKD", "Business").replace("Khách vãng lai / Khác", "Guest / Other") : option.label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {classOptionsOpen && (() => {
+              const query = String(values.className ?? "").trim().toLowerCase();
+              const isExactPreset = STUDENT_CLASS_OPTIONS.some((opt) => opt.value.toLowerCase() === query);
+              const filteredOptions =
+                !query || isExactPreset
+                  ? STUDENT_CLASS_OPTIONS
+                  : STUDENT_CLASS_OPTIONS.filter(
+                      (opt) =>
+                        opt.value.toLowerCase().includes(query) ||
+                        opt.vi.toLowerCase().includes(query) ||
+                        opt.en.toLowerCase().includes(query)
+                    );
+              const list = filteredOptions.length > 0 ? filteredOptions : STUDENT_CLASS_OPTIONS;
+              return (
+                <ul
+                  id={`${prefix}-class-options`}
+                  role="listbox"
+                  className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+                >
+                  {list.map((option) => {
+                    const isSelected = String(values.className ?? "").trim().toLowerCase() === option.value.toLowerCase();
+                    return (
+                      <li key={option.value} role="option" aria-selected={isSelected}>
+                        <button
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            onChange("className", option.value);
+                            setClassOptionsOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs transition ${
+                            isSelected
+                              ? "bg-rose-50 font-semibold text-rose-700"
+                              : "text-gray-700 hover:bg-rose-50 hover:text-rose-700"
+                          }`}
+                        >
+                          {lang === "en" ? option.en : option.vi}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              );
+            })()}
           </div>
           {fieldError("className")}
           {showClassQuickPicks && (
             <div className="mt-1.5 flex flex-wrap gap-1">
-              {["K30CNTT01", "K29CNTT16", "K28CNTT01", "K27CNTT25"].map((value) => (
-                <button key={value} type="button" onClick={() => onChange("className", value)} className="cursor-pointer rounded border border-gray-200 bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600 transition hover:bg-rose-50 hover:text-rose-600">
-                  {value}
-                </button>
-              ))}
+              {STUDENT_QUICK_CLASS_PICKS.map((pick) => {
+                const active = String(values.className ?? "").trim().toLowerCase() === pick.value.toLowerCase();
+                return (
+                  <button
+                    key={pick.value}
+                    type="button"
+                    onClick={() => {
+                      onChange("className", pick.value);
+                      setClassOptionsOpen(false);
+                    }}
+                    className={`cursor-pointer rounded border px-1.5 py-0.5 text-[10px] transition ${
+                      active
+                        ? "border-rose-600 bg-rose-600 font-semibold text-white"
+                        : "border-gray-200 bg-gray-100 text-gray-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600"
+                    }`}
+                  >
+                    {lang === "en" ? pick.en : pick.vi}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -384,7 +436,14 @@ function StudentsManagementContent() {
     try {
       const res = await fetch(getAssetPath("/api/students"), {
         method: "PUT",
-        headers: { "Content-Type": "application/json", "Accept-Language": lang },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
+          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
+          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+        },
         body: JSON.stringify({
           id: editingStudent.id,
           ...values,
@@ -408,7 +467,14 @@ function StudentsManagementContent() {
 
   const loadStudents = async () => {
     try {
-      const res = await fetch(getAssetPath("/api/students"));
+      const res = await fetch(getAssetPath("/api/students"), {
+        credentials: "include",
+        headers: {
+          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
+          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
+          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+        },
+      });
       const json = await res.json();
       if (json.success) {
         setStudents(json.students || []);
@@ -420,7 +486,7 @@ function StudentsManagementContent() {
 
   useEffect(() => {
     loadStudents();
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     setModalRoot(document.body);
@@ -635,7 +701,13 @@ function StudentsManagementContent() {
     try {
       const res = await fetch(getAssetPath("/api/students"), {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
+          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
+          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+        },
         body: JSON.stringify({ id }),
       });
       const data = await res.json();

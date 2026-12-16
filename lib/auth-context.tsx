@@ -50,25 +50,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const router = useRouter();
 
-  // Khôi phục phiên đăng nhập từ localStorage khi khởi động
+  // Khôi phục phiên đăng nhập từ localStorage và đối chiếu cookie thực tế với /api/auth/me
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem("vlu_auth_user");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && (parsed.role === "ADMIN" || parsed.role === "LECTURER")) {
-          setUser(parsed);
-        } else {
-          // Xóa session sinh viên cũ để tránh lỗi tương thích
+    let cancelled = false;
+    const initAuth = async () => {
+      try {
+        const stored = localStorage.getItem("vlu_auth_user");
+        let parsed: AuthUser | null = null;
+        if (stored) {
+          const candidate = JSON.parse(stored);
+          if (candidate && (candidate.role === "ADMIN" || candidate.role === "LECTURER")) {
+            parsed = candidate;
+            setUser(candidate);
+          } else {
+            localStorage.removeItem("vlu_auth_user");
+            setUser(null);
+          }
+        }
+
+        const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.success && data.user && (data.user.role === "ADMIN" || data.user.role === "LECTURER")) {
+            setUser(data.user);
+            localStorage.setItem("vlu_auth_user", JSON.stringify(data.user));
+          }
+        } else if (res.status === 401 && parsed) {
+          // Cookie phiên đã hết hạn (sau 7 ngày) → xóa localStorage cũ để tránh hiển thị danh sách trống 0
           localStorage.removeItem("vlu_auth_user");
           setUser(null);
         }
+      } catch (e) {
+        console.error("Lỗi đọc session lưu trữ:", e);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-    } catch (e) {
-      console.error("Lỗi đọc session lưu trữ:", e);
-    } finally {
-      setIsLoading(false);
-    }
+    };
+    initAuth();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = async (identifier: string, password: string) => {

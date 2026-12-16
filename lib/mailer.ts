@@ -65,44 +65,56 @@ function buildHtmlQrTable(qrToken: string): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="margin:0 auto 12px;border-collapse:collapse;background-color:#ffffff;background-image:linear-gradient(#ffffff,#ffffff);border-radius:10px;color-scheme:light only;"><tbody><tr><td bgcolor="#ffffff" style="padding:14px;background-color:#ffffff;background-image:linear-gradient(#ffffff,#ffffff);border-radius:10px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tbody>${rows.join("")}</tbody></table></td></tr></tbody></table>`;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function buildQrEmailHtml(params: SendPersonalQrParams): string {
   const expiryText =
     params.expiresAtSec && params.expiresAtSec > 0
       ? new Date(params.expiresAtSec * 1000).toLocaleDateString("vi-VN")
       : "Theo thời gian phân công ca trực";
 
+  const safeFullName = escapeHtml(params.fullName);
+  const safeStudentCode = escapeHtml(params.studentCode);
+  const safeClassName = escapeHtml(params.className || "Đang cập nhật");
   const qrTableHtml = buildHtmlQrTable(params.qrToken);
 
   return `
     <div style="font-family: Arial, Helvetica, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; overflow: hidden;">
       <div style="background: #b91c1c; color: #ffffff; padding: 20px 24px; text-align: center;">
         <div style="font-size: 12px; letter-spacing: 1px; opacity: 0.9; text-transform: uppercase;">Trường Đại học Văn Lang • Khoa Công nghệ Thông tin</div>
-        <h2 style="margin: 6px 0 0; font-size: 20px; font-weight: bold;">THẺ QR ĐIỂM DANH CÁ NHÂN</h2>
+        <h2 style="margin: 6px 0 0; font-size: 20px; font-weight: bold;">THẺ QR ĐIỂM DANH TRỰC PHÒNG LAB</h2>
       </div>
       <div style="padding: 24px; color: #1f2937;">
-        <p style="margin: 0 0 12px; font-size: 14px;">Chào <strong>${params.fullName}</strong>,</p>
+        <p style="margin: 0 0 12px; font-size: 14px;">Chào <strong>${safeFullName}</strong>,</p>
         <p style="margin: 0 0 18px; font-size: 13px; color: #4b5563; line-height: 1.5;">
-          Hệ thống Xưởng Thực tập Khoa CNTT cấp cho bạn Mã QR cá nhân định danh điện tử để sử dụng Check-in / Check-out tại Camera Trạm quét (hoặc lưu tệp ảnh PNG đính kèm trong email về điện thoại).
+          Hệ thống Quản lý Hoạt động Trực Phòng LAB – Khoa Công nghệ Thông tin cấp cho bạn Thẻ QR cá nhân để thực hiện Check-in / Check-out ca trực tại Trạm quét Camera (bạn có thể lưu tệp ảnh PNG đính kèm về điện thoại để sử dụng nhanh).
         </p>
 
         <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; text-align: center; margin-bottom: 18px;">
           ${qrTableHtml}
-          <div style="font-size: 15px; font-weight: bold; color: #111827;">${params.fullName}</div>
-          <div style="font-size: 13px; font-family: monospace; color: #b91c1c; font-weight: bold; margin-top: 2px;">MSSV: ${params.studentCode}</div>
+          <div style="font-size: 15px; font-weight: bold; color: #111827;">${safeFullName}</div>
+          <div style="font-size: 13px; font-family: monospace; color: #b91c1c; font-weight: bold; margin-top: 2px;">Mã định danh: ${safeStudentCode}</div>
           <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">
-            Lớp: ${params.className || "Đang cập nhật"} • Hiệu lực: ${expiryText}
+            Lớp / Đơn vị: ${safeClassName} • Hiệu lực: ${expiryText}
           </div>
-          <div style="font-size: 11px; color: #9ca3af; margin-top: 6px;">
-            Mẹo: Nếu bật Chế độ tối (Dark Mode), hãy mở tệp ảnh PNG đính kèm để quét nhạy nhất.
+          <div style="font-size: 11px; color: #6b7280; margin-top: 6px;">
+            Mẹo: Khi dùng Chế độ tối (Dark Mode), hãy mở trực tiếp tệp ảnh PNG đính kèm trong email để nền QR sáng rõ và quét nhạy nhất.
           </div>
         </div>
 
         <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 12px 14px; border-radius: 6px; font-size: 12px; color: #7f1d1d; line-height: 1.5;">
-          <strong>Lưu ý chống gian lận:</strong> Mã QR có gắn chữ ký bảo mật cá nhân. Vui lòng <strong>không chia sẻ ảnh QR cho người khác</strong>. Trạm quét sẽ tự động chụp ảnh khuôn mặt đối chiếu mỗi lần điểm danh; nếu bị lộ mã, hãy báo Giảng viên để vô hiệu hóa mã cũ và cấp lại mã mới.
+          <strong>Lưu ý bảo mật ca trực:</strong> Mã QR có gắn chữ ký điện tử cá nhân. Vui lòng <strong>không chia sẻ ảnh QR cho người khác</strong>. Trạm quét Camera sẽ tự động chụp ảnh khuôn mặt đối chiếu mỗi lần điểm danh; nếu bị lộ mã, hãy báo Giảng viên hoặc Quản trị viên để vô hiệu hóa mã cũ và cấp lại mã mới.
         </div>
       </div>
       <div style="background: #f3f4f6; padding: 12px 24px; text-align: center; font-size: 11px; color: #6b7280;">
-        VLU Lab Attendance System • Khoa Công nghệ Thông tin
+        Hệ thống Quản lý Hoạt động Trực Phòng LAB • Khoa Công nghệ Thông tin – ĐH Văn Lang
       </div>
     </div>
   `;
@@ -132,7 +144,7 @@ export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise
     };
   }
 
-  const subject = `[VLU CNTT] Thẻ QR Điểm Danh Cá Nhân - ${params.fullName} (${params.studentCode})`;
+  const subject = `[VLU LAB] Thẻ QR Điểm Danh Trực Phòng LAB - ${params.fullName} (${params.studentCode})`;
   const filename = `VLU_QR_${params.studentCode}.png`;
   const { base64Raw } = await generateQrImageAssets(params.qrToken);
   const htmlContent = buildQrEmailHtml(params);
@@ -146,7 +158,7 @@ export async function sendPersonalQrEmail(params: SendPersonalQrParams): Promise
         accept: "application/json",
       },
       body: JSON.stringify({
-        sender: { name: "VLU Lab Khoa CNTT", email: brevoSender },
+        sender: { name: "Quản lý Phòng LAB - Khoa CNTT VLU", email: brevoSender },
         to: [{ email: emailTo, name: params.fullName }],
         subject,
         htmlContent,
