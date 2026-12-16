@@ -142,24 +142,19 @@ function StudentFormFields({
     <>
       <div>
         <label htmlFor={fieldId("studentCode")} className="mb-1 block font-semibold text-gray-700">
-          {prefix === "add" ? copy.mssv.replace(/\s*\*$/, "") : copy.mssv}
+          {copy.mssv}
         </label>
         <input
           {...fieldProps("studentCode")}
           type="text"
-          placeholder={lang === "en" ? "e.g. 2373401010100" : "vd: 2373401010100"}
+          required
+          placeholder={lang === "en" ? "e.g. 2374802010001" : "vd: 2374802010001"}
           value={String(values.studentCode ?? "")}
           onChange={(event) => onChange("studentCode", event.target.value)}
           className={inputClass("studentCode")}
         />
         {fieldError("studentCode")}
-        <span className="mt-0.5 block text-[10px] text-gray-400">
-          {prefix === "add"
-            ? lang === "en"
-              ? "(Barcode / ID code for scanning — leave blank to auto-generate)"
-              : "(Chuỗi mã vạch / mã định danh dùng quét điểm danh — để trống sẽ tự tạo mã)"
-            : studentCodeHint}
-        </span>
+        <span className="mt-0.5 block text-[10px] text-gray-400">{studentCodeHint}</span>
       </div>
 
       <div>
@@ -167,7 +162,8 @@ function StudentFormFields({
         <input
           {...fieldProps("fullName")}
           type="text"
-          placeholder={lang === "en" ? "e.g. Nguyen Thien Duc" : "vd: Nguyễn Thiện Đức"}
+          required
+          placeholder={lang === "en" ? "e.g. Nguyen Van A" : "vd: Nguyễn Văn A"}
           value={String(values.fullName ?? "")}
           onChange={(event) => onChange("fullName", event.target.value)}
           className={inputClass("fullName")}
@@ -185,7 +181,7 @@ function StudentFormFields({
             <input
               {...fieldProps("className")}
               type="text"
-              placeholder={lang === "en" ? "e.g. K29CNTT16, Lecturer..." : "vd: K29CNTT16, Giảng viên..."}
+              placeholder={lang === "en" ? "e.g. K29CNTT01, Guest..." : "vd: K29CNTT01, GV..."}
               value={String(values.className ?? "")}
               onFocus={() => setClassOptionsOpen(true)}
               onClick={() => setClassOptionsOpen(true)}

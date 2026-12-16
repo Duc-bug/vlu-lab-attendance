@@ -360,7 +360,7 @@ function MobileCheckinContent() {
                       setPhone("");
                     }
                   }}
-                  placeholder={lang === "en" ? "e.g. 2373401010100" : "Nhập mã định danh (VD: 2373401010100)"}
+                  placeholder={lang === "en" ? "e.g. 2374802010001" : "Nhập mã định danh (VD: 2374802010001)"}
                   className="w-full bg-white border border-gray-300 focus:border-red-700 focus:ring-2 focus:ring-red-700/15 rounded-xl px-3.5 py-3 text-base font-mono font-semibold text-slate-900 placeholder:text-gray-400 placeholder:font-sans placeholder:font-normal outline-none transition"
                 />
               </div>

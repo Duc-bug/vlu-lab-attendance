@@ -30,9 +30,9 @@ describe("Student Input Validation & Normalization (lib/student-validation.ts)",
     assert.deepEqual(errors, {});
   });
 
-  it("enforces studentCode optionality in create mode vs required in edit mode, and 4-20 alphanumeric bounds", () => {
-    // Empty studentCode allowed in create, rejected in edit
-    assert.equal(validateStudentInput({ studentCode: "", fullName: "Trần Bình" }, "create").studentCode, undefined);
+  it("enforces required studentCode in both create and edit modes, and 4-20 alphanumeric bounds", () => {
+    // Empty studentCode rejected in both create and edit modes
+    assert.ok(validateStudentInput({ studentCode: "", fullName: "Trần Bình" }, "create").studentCode);
     assert.ok(validateStudentInput({ studentCode: "", fullName: "Trần Bình" }, "edit").studentCode);
 
     // Boundary lengths: 4 and 20 valid; 3 and 21 invalid
@@ -158,7 +158,7 @@ describe("Student Input Validation & Normalization (lib/student-validation.ts)",
       "edit",
       "en"
     );
-    assert.ok(enErrors.studentCode?.includes("student ID"));
+    assert.ok(enErrors.studentCode?.includes("student or staff ID"));
     assert.ok(enErrors.fullName?.includes("at least two words"));
     assert.ok(enErrors.className?.includes("letters, numbers"));
     assert.ok(enErrors.phone?.includes("valid phone number"));
