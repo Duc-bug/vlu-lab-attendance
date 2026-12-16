@@ -124,6 +124,7 @@ export async function POST(req: NextRequest) {
         qrToken: token,
         qrVersion: student.qrVersion,
         expiresAtSec,
+        qrBase64Raw: assets.base64Raw,
       });
 
       if (emailResult.sent) {

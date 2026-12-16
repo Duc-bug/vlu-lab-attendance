@@ -18,7 +18,7 @@ import { getAssetPath } from "@/lib/asset-path";
 import { Locale } from "@/lib/i18n";
 
 function SettingsContent() {
-  const { user, role } = useAuth();
+  const { role } = useAuth();
   const { lang, setLang, t } = useLanguage();
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -200,6 +200,13 @@ function SettingsContent() {
                 type="button"
                 disabled={isPurging}
                 onClick={async () => {
+                  const confirmed = window.confirm(
+                    lang === "en"
+                      ? "Delete all stored webcam snapshots? Attendance history and hours will be kept, but deleted photos cannot be restored."
+                      : "Bạn có chắc muốn xóa toàn bộ ảnh chụp webcam đã lưu? Lịch sử điểm danh vẫn được giữ nguyên, nhưng ảnh đã xóa không thể khôi phục."
+                  );
+                  if (!confirmed) return;
+
                   setIsPurging(true);
                   setPurgeMessage(null);
                   try {
@@ -208,14 +215,24 @@ function SettingsContent() {
                       credentials: "include",
                       headers: {
                         "Content-Type": "application/json",
-                        ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-                        ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-                        ...(user?.username ? { "x-vlu-username": user.username } : {}),
+                        "Accept-Language": lang,
                       },
                       body: JSON.stringify({ retentionDays: 0 }),
                     });
-                    const data = await res.json();
-                    setPurgeMessage(data.message || "Hoàn tất.");
+                    const data = await res.json().catch(() => null);
+                    if (!res.ok || !data?.success) {
+                      setPurgeMessage(
+                        lang === "en"
+                          ? "Unable to clean webcam snapshots. Please try again."
+                          : data?.message || "Không thể dọn ảnh chụp webcam. Vui lòng thử lại."
+                      );
+                      return;
+                    }
+                    setPurgeMessage(
+                      lang === "en"
+                        ? `Cleaned webcam snapshots successfully${typeof data.purgedCount === "number" ? ` (${data.purgedCount} records updated)` : ""}.`
+                        : data.message || "Đã dọn ảnh chụp webcam thành công."
+                    );
                   } catch {
                     setPurgeMessage(lang === "en" ? "Connection error." : "Lỗi kết nối máy chủ.");
                   } finally {

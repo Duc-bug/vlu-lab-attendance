@@ -9,6 +9,7 @@ import {
   formatLabTime,
   formatLabTimeAndDate,
   getCooldownRemainingSeconds,
+  getLabStartOfDay,
   LAB_TIMEZONE,
   MIN_SECONDS_BEFORE_CHECKOUT,
   MIN_SECONDS_BEFORE_RECHECKIN,
@@ -287,8 +288,7 @@ export async function handleAttendanceScan(req: NextRequest) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${studentLockKey})::bigint)`;
 
         const now = new Date();
-        const today = new Date(now);
-        today.setHours(0, 0, 0, 0);
+        const today = getLabStartOfDay(now);
 
         // KIỂM TRA XEM SINH VIÊN ĐANG CÓ LƯỢT CHECK-IN CHƯA CHECK-OUT KHÔNG
         const openLog = await tx.attendanceLog.findFirst({
@@ -502,8 +502,7 @@ export async function GET(req: NextRequest) {
     const staffAuth = await requireStaffAuth(req);
     const canViewSnapshots = staffAuth.authorized;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getLabStartOfDay();
 
     const [recentLogs, labRooms, activeShifts, activeAttendanceLogs] = await Promise.all([
       prisma.attendanceLog.findMany({

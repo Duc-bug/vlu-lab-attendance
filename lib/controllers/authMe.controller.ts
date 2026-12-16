@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { SESSION_COOKIE_NAME, verifySignedSessionToken } from "@/lib/auth-server";
 
 export async function handleAuthMe(req: NextRequest) {
   try {
-    const sessionCookie = req.cookies.get("vlu_user_session");
+    const rawCookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const verified = verifySignedSessionToken(rawCookie);
 
-    if (!sessionCookie || !sessionCookie.value) {
+    if (!verified.valid) {
       return NextResponse.json({ success: false, user: null }, { status: 401 });
     }
 
-    const parsed = JSON.parse(sessionCookie.value);
     const user = await prisma.user.findUnique({
-      where: { id: parsed.id },
+      where: { id: verified.payload.id },
       select: {
         id: true,
         username: true,
@@ -28,7 +29,7 @@ export async function handleAuthMe(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true, user });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ success: false, user: null }, { status: 401 });
   }
 }

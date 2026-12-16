@@ -26,6 +26,14 @@ export default function RootLayout({
             __html: `
               (function() {
                 try {
+                  var savedTheme = window.localStorage.getItem('vlu_theme');
+                  if (savedTheme === 'dark' || savedTheme === 'light') {
+                    document.documentElement.setAttribute('data-theme', savedTheme);
+                  }
+                  var savedLang = window.localStorage.getItem('vlu_lang');
+                  if (savedLang === 'vi' || savedLang === 'en') {
+                    document.documentElement.lang = savedLang;
+                  }
                   if (window.location.pathname.indexOf('/proxy/3000') === 0) {
                     window.location.replace(window.location.href.replace('/proxy/3000', '/absproxy/3000'));
                     return;

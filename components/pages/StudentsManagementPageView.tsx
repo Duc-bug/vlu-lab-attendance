@@ -20,6 +20,9 @@ import {
   QrCode,
   FileSpreadsheet,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -295,7 +298,7 @@ function StudentFormFields({
         <input
           {...fieldProps("email")}
           type="email"
-          placeholder="vd: student@vanlanguni.vn"
+          placeholder={lang === "en" ? "e.g. student@vanlanguni.vn" : "vd: student@vanlanguni.vn"}
           value={String(values.email ?? "")}
           onChange={(event) => onChange("email", event.target.value)}
           className={inputClass("email")}
@@ -314,14 +317,19 @@ function ModalPortal({ children }: { children: React.ReactNode }) {
   return isMounted ? createPortal(children, document.body) : null;
 }
 
+const STUDENTS_PAGE_SIZE = 25;
+
 function StudentsManagementContent() {
   const { user } = useAuth();
   const { lang, t } = useLanguage();
   const [students, setStudents] = useState<any[]>([]);
+  const [loadingStudents, setLoadingStudents] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [statusTab, setStatusTab] = useState<"APPROVED" | "PENDING">("APPROVED");
   const [approvingStudentId, setApprovingStudentId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCohort, setSelectedCohort] = useState<string>("ALL");
+  const [currentPage, setCurrentPage] = useState(1);
   const [showAddModal, setShowAddModal] = useState(false);
   const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -361,6 +369,12 @@ function StudentsManagementContent() {
     setShowAddModal(false);
     setAddFieldErrors({});
     setAddFormError("");
+    setStudentCode("");
+    setFullName("");
+    setClassName("");
+    setEmail("");
+    setPhone("");
+    setSendQrOnAdd(true);
   };
 
   const closeEditModal = () => {
@@ -436,9 +450,6 @@ function StudentsManagementContent() {
         headers: {
           "Content-Type": "application/json",
           "Accept-Language": lang,
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
         },
         body: JSON.stringify({
           id: editingStudent.id,
@@ -462,27 +473,51 @@ function StudentsManagementContent() {
   };
 
   const loadStudents = async () => {
+    setLoadingStudents(true);
+    setLoadError(null);
     try {
       const res = await fetch(getAssetPath("/api/students"), {
         credentials: "include",
-        headers: {
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
-        },
+        headers: { "Accept-Language": lang },
       });
-      const json = await res.json();
-      if (json.success) {
-        setStudents(json.students || []);
+      const { data: json, status } = await readJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        if (status === 401 || status === 403) {
+          setLoadError(
+            lang === "en"
+              ? "Your session has expired or you do not have permission. Please sign in again."
+              : json?.message || "Phiên đăng nhập đã hết hạn hoặc bạn không có quyền truy cập. Vui lòng đăng nhập lại."
+          );
+        } else {
+          setLoadError(
+            lang === "en"
+              ? "Unable to load the directory. Please try again."
+              : json?.message || "Không thể tải danh sách sinh viên. Vui lòng thử lại."
+          );
+        }
+        return;
       }
+      setStudents(json.students || []);
     } catch (e) {
       console.error(e);
+      setLoadError(
+        lang === "en"
+          ? "Unable to connect to the server to load the directory."
+          : "Không thể kết nối máy chủ để tải danh sách."
+      );
+    } finally {
+      setLoadingStudents(false);
     }
   };
 
   useEffect(() => {
     loadStudents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusTab, searchTerm, selectedCohort]);
 
   useEffect(() => {
     setModalRoot(document.body);
@@ -505,12 +540,10 @@ function StudentsManagementContent() {
     try {
       const res = await fetch(getAssetPath("/api/students"), {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           "Accept-Language": lang,
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
         },
         body: JSON.stringify({
           studentCode,
@@ -548,15 +581,11 @@ function StudentsManagementContent() {
     try {
       const res = await fetch(getAssetPath("/api/dashboard"), {
         credentials: "include",
-        headers: {
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
-        },
+        headers: { "Accept-Language": lang },
       });
-      const json = await res.json();
-      if (!json.success) {
-        alert(lang === "en" ? "Unable to load attendance history." : "Không thể tải lịch sử điểm danh.");
+      const { data: json } = await readJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        alert(json?.message || (lang === "en" ? "Unable to load attendance history." : "Không thể tải lịch sử điểm danh."));
         return;
       }
 
@@ -670,11 +699,15 @@ function StudentsManagementContent() {
     try {
       const res = await fetch(getAssetPath("/api/students"), {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({ id: sv.id, action: "APPROVE" }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const { data } = await readJsonSafe(res);
+      if (res.ok && data?.success) {
         setActionMessage(
           lang === "en"
             ? `Approved ${sv.fullName} into the official directory.`
@@ -683,7 +716,7 @@ function StudentsManagementContent() {
         setTimeout(() => setActionMessage(null), 3500);
         loadStudents();
       } else {
-        alert(data.message || (lang === "en" ? "Unable to approve." : "Không thể duyệt hồ sơ."));
+        alert(data?.message || (lang === "en" ? "Unable to approve." : "Không thể duyệt hồ sơ."));
       }
     } catch {
       alert(lang === "en" ? "Unable to approve." : "Lỗi khi duyệt hồ sơ.");
@@ -700,17 +733,17 @@ function StudentsManagementContent() {
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
+          "Accept-Language": lang,
         },
         body: JSON.stringify({ id }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const { data } = await readJsonSafe(res);
+      if (res.ok && data?.success) {
         setActionMessage(`${t.students.deleted} ${name}`);
         setTimeout(() => setActionMessage(null), 3000);
         loadStudents();
+      } else {
+        alert(data?.message || (lang === "en" ? "Unable to delete the student." : "Không thể xóa hồ sơ. Vui lòng thử lại."));
       }
     } catch (e) {
       alert(lang === "en" ? "Unable to delete the student." : "Lỗi khi xóa");
@@ -765,6 +798,13 @@ function StudentsManagementContent() {
     return cohort === selectedCohort;
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedStudents = filteredStudents.slice(
+    (safePage - 1) * STUDENTS_PAGE_SIZE,
+    safePage * STUDENTS_PAGE_SIZE
+  );
+
   return (
     <div className="min-h-screen bg-[#F8F9FA] text-gray-900 font-sans p-4 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-5">
@@ -805,6 +845,25 @@ function StudentsManagementContent() {
           <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-900 flex items-center gap-2 shadow-xs">
             <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
             <span>{actionMessage}</span>
+          </div>
+        )}
+
+        {/* THÔNG BÁO LỖI TẢI DỮ LIỆU */}
+        {loadError && (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadStudents}
+              disabled={loadingStudents}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingStudents ? "animate-spin" : ""}`} />
+              <span>{lang === "en" ? "Retry" : "Thử lại"}</span>
+            </button>
           </div>
         )}
 
@@ -892,18 +951,25 @@ function StudentsManagementContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredStudents.length > 0 ? (
-                  filteredStudents.map((sv, idx) => {
+                {loadingStudents && students.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-400">
+                      {lang === "en" ? "Loading directory..." : "Đang tải danh sách..."}
+                    </td>
+                  </tr>
+                ) : paginatedStudents.length > 0 ? (
+                  paginatedStudents.map((sv, idx) => {
                     const cohort = extractCohort(sv.className, sv.studentCode);
                     const isAutoGenerated =
                       (sv.fullName || "").includes("Sinh viên ") ||
                       (sv.fullName || "").includes("Khách vãng lai") ||
                       (sv.fullName || "").includes(`(${sv.studentCode})`);
                     const hasPhone = Boolean(sv.phone && sv.phone.trim());
+                    const rowIndex = (safePage - 1) * STUDENTS_PAGE_SIZE + idx + 1;
 
                     return (
                       <tr key={sv.id} className="hover:bg-gray-50/80 transition">
-                        <td className="py-3.5 px-4 text-gray-400 font-mono">{idx + 1}</td>
+                        <td className="py-3.5 px-4 text-gray-400 font-mono">{rowIndex}</td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-gray-900">{sv.fullName || t.students.noName}</span>
@@ -1030,6 +1096,40 @@ function StudentsManagementContent() {
               </tbody>
             </table>
           </div>
+          {filteredStudents.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50/50 px-4 py-2.5 text-xs text-gray-600">
+              <span>
+                {lang === "en"
+                  ? `Showing ${(safePage - 1) * STUDENTS_PAGE_SIZE + 1}–${Math.min(safePage * STUDENTS_PAGE_SIZE, filteredStudents.length)} of ${filteredStudents.length}`
+                  : `Hiển thị ${(safePage - 1) * STUDENTS_PAGE_SIZE + 1}–${Math.min(safePage * STUDENTS_PAGE_SIZE, filteredStudents.length)} / ${filteredStudents.length} hồ sơ`}
+              </span>
+              {totalPages > 1 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>{lang === "en" ? "Prev" : "Trước"}</span>
+                  </button>
+                  <span className="px-2 font-mono font-semibold text-gray-800">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>{lang === "en" ? "Next" : "Sau"}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* MODAL THÊM MỚI */}

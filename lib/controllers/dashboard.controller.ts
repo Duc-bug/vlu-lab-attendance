@@ -8,7 +8,64 @@ import {
   SHORT_VISIT_MINUTES,
 } from "@/lib/attendance-rules";
 import { closeStaleOpenSessions } from "@/lib/attendance-maintenance";
-import { requireStaffAuth } from "@/lib/auth-server";
+import { AuthorizedUser, requireStaffAuth } from "@/lib/auth-server";
+
+const STALE_SWEEP_INTERVAL_MS = 60_000;
+let lastStaleSweepAt = 0;
+let inFlightStaleSweep: Promise<void> | null = null;
+
+const WEEKDAY_VN_MAP: Record<string, string> = {
+  Sun: "Chủ Nhật",
+  Mon: "Thứ Hai",
+  Tue: "Thứ Ba",
+  Wed: "Thứ Tư",
+  Thu: "Thứ Năm",
+  Fri: "Thứ Sáu",
+  Sat: "Thứ Bảy",
+};
+
+function getLabHourAndWeekday(date: Date): { hourFloat: number; dayName: string } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: LAB_TIMEZONE,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const hour = Number(values.hour || 0);
+  const minute = Number(values.minute || 0);
+  return {
+    hourFloat: hour + minute / 60,
+    dayName: WEEKDAY_VN_MAP[values.weekday] || "Chủ Nhật",
+  };
+}
+
+async function runThrottledStaleSessionSweep() {
+  const nowMs = Date.now();
+  if (nowMs - lastStaleSweepAt < STALE_SWEEP_INTERVAL_MS) return;
+  if (inFlightStaleSweep) return;
+
+  lastStaleSweepAt = nowMs;
+  inFlightStaleSweep = (async () => {
+    try {
+      const cleanupResult = await closeStaleOpenSessions(new Date());
+      if (cleanupResult.closedCount > 0) {
+        await recordAuditLog({
+          action: "AUTO_CLOSE_SESSION",
+          target: `Tự đóng ${cleanupResult.closedCount} lượt tồn đọng`,
+          detail: `MSSV: ${cleanupResult.studentCodes.join(", ")}`,
+        });
+      }
+    } catch (cleanupError) {
+      console.error("Lỗi tự đóng lượt tồn đọng khi tải dashboard:", cleanupError);
+    } finally {
+      inFlightStaleSweep = null;
+    }
+  })();
+
+  await inFlightStaleSweep;
+}
 
 function isValidSession(log: {
   checkInTime: Date | null;
@@ -34,25 +91,17 @@ function isValidSession(log: {
   );
 }
 
-export async function handleDashboardGet(req: NextRequest) {
+export async function handleDashboardGet(req: NextRequest, authorizedUser?: AuthorizedUser) {
   try {
-    const staffAuth = await requireStaffAuth(req);
-    const canViewSnapshots = staffAuth.authorized;
-
-    try {
-      const cleanupResult = await closeStaleOpenSessions(new Date());
-      if (cleanupResult.closedCount > 0) {
-        await recordAuditLog({
-          action: "AUTO_CLOSE_SESSION",
-          target: `Tự đóng ${cleanupResult.closedCount} lượt tồn đọng`,
-          detail: `MSSV: ${cleanupResult.studentCodes.join(", ")}`,
-        });
-      }
-    } catch (cleanupError) {
-      console.error("Lỗi tự đóng lượt tồn đọng khi tải dashboard:", cleanupError);
+    let canViewSnapshots = Boolean(authorizedUser);
+    if (!authorizedUser) {
+      const staffAuth = await requireStaffAuth(req);
+      canViewSnapshots = staffAuth.authorized;
     }
 
-    const [totalSchedules, attendanceLogs, students, incidents, labs] = await Promise.all([
+    await runThrottledStaleSessionSweep();
+
+    const [totalSchedules, attendanceLogs, students, openIncidentsCount] = await Promise.all([
       prisma.dutySchedule.count(),
       prisma.attendanceLog.findMany({
         include: {
@@ -67,22 +116,23 @@ export async function handleDashboardGet(req: NextRequest) {
         orderBy: { createdAt: "desc" },
       }),
       prisma.student.findMany({
-        include: {
-          dutySchedules: {
-            include: {
-              attendanceLog: true,
-              shift: true,
+        select: {
+          id: true,
+          fullName: true,
+          studentCode: true,
+          className: true,
+          phone: true,
+          email: true,
+          _count: {
+            select: {
+              dutySchedules: true,
             },
           },
         },
       }),
-      prisma.equipmentIncident.findMany({
-        include: {
-          equipment: true,
-          reportedBy: true,
-        },
+      prisma.equipmentIncident.count({
+        where: { incidentStatus: { not: "RESOLVED" } },
       }),
-      prisma.labRoom.findMany(),
     ]);
 
     // Thống kê tổng hợp
@@ -91,26 +141,36 @@ export async function handleDashboardGet(req: NextRequest) {
     const validAttendanceLogs = attendanceLogs.filter(isValidSession);
     const totalHoursAll = validAttendanceLogs.reduce((acc, l) => acc + (l.totalHours || 0), 0);
 
-    // Thống kê theo từng sinh viên: chi tiết Ca Sáng, Ca Chiều & chuyên cần
+    // Gom attendanceLogs theo studentId 1 lần (O(N)) thay vì query lồng dutySchedules lần 2
+    const logsByStudentId = new Map<string, typeof attendanceLogs>();
+    for (const log of attendanceLogs) {
+      const studentId = log.dutySchedule?.studentId;
+      if (!studentId) continue;
+      const bucket = logsByStudentId.get(studentId);
+      if (bucket) {
+        bucket.push(log);
+      } else {
+        logsByStudentId.set(studentId, [log]);
+      }
+    }
+
+    // Thống kê theo từng sinh viên: chi tiết Ca Sáng, Ca Chiều & chuyên cần (theo múi giờ Asia/Ho_Chi_Minh)
     const studentStats = students.map((sv) => {
-      const logs = sv.dutySchedules
-        .map((s) => s.attendanceLog)
-        .filter((l): l is NonNullable<typeof l> => l !== null);
+      const logs = logsByStudentId.get(sv.id) || [];
       const validLogs = logs.filter(isValidSession);
       const totalHours = validLogs.reduce((acc, l) => acc + (l.totalHours || 0), 0);
       const onTime = logs.filter((l) => l.attendanceStatus === "ON_TIME").length;
       const late = logs.filter((l) => l.attendanceStatus === "LATE").length;
       const roundedHours = Math.round(totalHours * 10) / 10;
 
-      // Phân loại ca Sáng (08:00 - 12:00) và ca Chiều (13:00 - 17:00)
+      // Phân loại ca Sáng (08:00 - 12:00) và ca Chiều (13:00 - 17:00) theo giờ Việt Nam
       let morningShifts = 0;
       let afternoonShifts = 0;
 
       logs.forEach((l) => {
         if (!l.checkInTime) return;
-        const d = new Date(l.checkInTime);
-        const checkInHour = d.getHours() + d.getMinutes() / 60;
-        if (checkInHour < 12.5) {
+        const { hourFloat } = getLabHourAndWeekday(new Date(l.checkInTime));
+        if (hourFloat < 12.5) {
           morningShifts += 1;
         } else {
           afternoonShifts += 1;
@@ -118,7 +178,9 @@ export async function handleDashboardGet(req: NextRequest) {
       });
 
       // Tìm lượt trực gần nhất
-      const sortedLogs = [...logs].sort((a, b) => new Date(b.checkInTime || b.createdAt).getTime() - new Date(a.checkInTime || a.createdAt).getTime());
+      const sortedLogs = [...logs].sort(
+        (a, b) => new Date(b.checkInTime || b.createdAt).getTime() - new Date(a.checkInTime || a.createdAt).getTime()
+      );
       const lastLog = sortedLogs[0];
       const lastDutyDate = lastLog?.checkInTime
         ? new Date(lastLog.checkInTime).toLocaleDateString("vi-VN", { timeZone: LAB_TIMEZONE })
@@ -137,7 +199,7 @@ export async function handleDashboardGet(req: NextRequest) {
         source: (sv as any).source || "PRESET",
         morningShifts,
         afternoonShifts,
-        totalShifts: sv.dutySchedules.length,
+        totalShifts: sv._count.dutySchedules,
         completedShifts: completedCount,
         totalHours: roundedHours,
         onTime,
@@ -147,7 +209,6 @@ export async function handleDashboardGet(req: NextRequest) {
     });
 
     // Phân bổ số người trực & số lượt theo ngày làm việc trong tuần (Thứ Hai -> Thứ Bảy; Chủ Nhật nghỉ)
-    const weekdayNames = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
     const weekdayAttendees: { [key: string]: Set<string> } = {
       "Thứ Hai": new Set(),
       "Thứ Ba": new Set(),
@@ -173,15 +234,13 @@ export async function handleDashboardGet(req: NextRequest) {
       "Thứ Bảy": 0,
     };
 
-    // Phân bổ giờ theo ca làm việc chuẩn Xưởng thực tập (Ca Sáng: 08:00 - 12:00, Ca Chiều: 13:00 - 17:00)
+    // Phân bổ giờ theo ca làm việc chuẩn Xưởng thực tập (Ca Sáng: 08:00 - 12:00, Ca Chiều: 13:00 - 17:00) theo giờ Việt Nam
     let morningHours = 0;
     let afternoonHours = 0;
 
     attendanceLogs.forEach((l) => {
       if (!l.checkInTime) return;
-      const d = new Date(l.checkInTime);
-      const dayIndex = d.getDay();
-      const dayName = weekdayNames[dayIndex];
+      const { hourFloat, dayName } = getLabHourAndWeekday(new Date(l.checkInTime));
       const hrs = isValidSession(l) && l.totalHours > 0 ? l.totalHours : 0;
       const studentId = l.dutySchedule?.student?.id || l.dutySchedule?.student?.studentCode || "";
 
@@ -191,8 +250,7 @@ export async function handleDashboardGet(req: NextRequest) {
         weekdayHours[dayName] += hrs;
       }
 
-      const checkInHour = d.getHours() + d.getMinutes() / 60;
-      if (checkInHour < 12) {
+      if (hourFloat < 12) {
         morningHours += hrs;
       } else {
         afternoonHours += hrs;
@@ -264,7 +322,7 @@ export async function handleDashboardGet(req: NextRequest) {
         avgHours,
         completionRate,
         staleCount,
-        openIncidents: incidents.filter((i) => i.incidentStatus !== "RESOLVED").length,
+        openIncidents: openIncidentsCount,
         activeInLabCount: activeInLab.length,
       },
       shiftDistribution,
@@ -314,12 +372,16 @@ export async function handleDashboardGet(req: NextRequest) {
       }),
     });
   } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    console.error("GET /api/dashboard error:", error);
+    return NextResponse.json(
+      { success: false, message: "Không thể tải dữ liệu bảng điều khiển. Vui lòng thử lại." },
+      { status: 500 }
+    );
   }
 }
 
 // Giảng viên điểm danh bổ sung thủ công khi sinh viên quên thẻ
-export async function handleManualAttendanceCreate(req: NextRequest) {
+export async function handleManualAttendanceCreate(req: NextRequest, authorizedUser?: AuthorizedUser) {
   try {
     const body = await req.json();
     const { studentCode, dutyDate, checkInTimeStr, checkOutTimeStr, note } = body;
@@ -352,12 +414,32 @@ export async function handleManualAttendanceCreate(req: NextRequest) {
       );
     }
 
-    const checkIn = new Date(`${dutyDate}T${checkInTimeStr}:00`);
+    const checkIn = new Date(`${dutyDate}T${checkInTimeStr}:00+07:00`);
+    const parsedDutyDate = new Date(`${dutyDate}T00:00:00+07:00`);
+    if (Number.isNaN(checkIn.getTime()) || Number.isNaN(parsedDutyDate.getTime())) {
+      return NextResponse.json(
+        { success: false, message: "Ngày hoặc giờ vào không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
     let checkOut: Date | null = null;
     let totalHours = 0;
 
     if (checkOutTimeStr) {
-      checkOut = new Date(`${dutyDate}T${checkOutTimeStr}:00`);
+      checkOut = new Date(`${dutyDate}T${checkOutTimeStr}:00+07:00`);
+      if (Number.isNaN(checkOut.getTime())) {
+        return NextResponse.json(
+          { success: false, message: "Giờ ra không hợp lệ!" },
+          { status: 400 }
+        );
+      }
+      if (checkOut.getTime() <= checkIn.getTime()) {
+        return NextResponse.json(
+          { success: false, message: "Giờ ra phải sau giờ vào!" },
+          { status: 400 }
+        );
+      }
       const diffMs = Math.max(1000, checkOut.getTime() - checkIn.getTime());
       totalHours = Math.round((diffMs / 3600000) * 100) / 100;
     }
@@ -367,7 +449,7 @@ export async function handleManualAttendanceCreate(req: NextRequest) {
         studentId: student.id,
         labId: defaultLab.id,
         shiftId: defaultShift.id,
-        dutyDate: new Date(dutyDate),
+        dutyDate: parsedDutyDate,
         scheduleStatus: checkOut ? "COMPLETED" : "APPROVED",
         note: note ? `[Bổ sung thủ công] ${note}` : "[Bổ sung thủ công]",
       },
@@ -387,6 +469,7 @@ export async function handleManualAttendanceCreate(req: NextRequest) {
 
     await recordAuditLog({
       req,
+      actor: authorizedUser,
       action: "MANUAL_ATTENDANCE",
       target: `${student.fullName} (${student.studentCode})`,
       detail: `Ngày ${dutyDate} (${checkInTimeStr}${checkOutTimeStr ? ` - ${checkOutTimeStr}` : ""})${note ? ` • ${note}` : ""}`,
@@ -398,7 +481,11 @@ export async function handleManualAttendanceCreate(req: NextRequest) {
       logId: newLog.id,
     });
   } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    console.error("POST /api/dashboard error:", error);
+    return NextResponse.json(
+      { success: false, message: "Không thể ghi nhận điểm danh bổ sung. Vui lòng thử lại." },
+      { status: 500 }
+    );
   }
 }
 

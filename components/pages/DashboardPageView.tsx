@@ -17,6 +17,8 @@ import {
   Camera,
   AlertTriangle,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { useAuth } from "@/lib/auth-context";
@@ -222,6 +224,8 @@ function LogStatusBadge({ log }: { log: any }) {
   );
 }
 
+const DASHBOARD_PAGE_SIZE = 25;
+
 function DashboardContent() {
   const { lang, t } = useLanguage();
   const { user } = useAuth();
@@ -233,6 +237,8 @@ function DashboardContent() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [datePreset, setDatePreset] = useState<"ALL" | "TODAY" | "7DAYS" | "MONTH">("TODAY");
   const [activeTab, setActiveTab] = useState<"logs" | "students">("logs");
+  const [logsPage, setLogsPage] = useState(1);
+  const [studentsPage, setStudentsPage] = useState(1);
   const [studentFilter, setStudentFilter] = useState<string | null>(null);
   const [expandedStudentCode, setExpandedStudentCode] = useState<string | null>(null);
   const [studentSort, setStudentSort] = useState<{ key: "recent" | "visits" | "hours"; direction: "asc" | "desc" }>({ key: "recent", direction: "desc" });
@@ -277,15 +283,11 @@ function DashboardContent() {
       const res = await fetch(getAssetPath("/api/dashboard"), {
         credentials: "include",
         signal: controller.signal,
-        headers: {
-          ...(user?.id ? { "x-vlu-user-id": user.id } : {}),
-          ...(user?.email ? { "x-vlu-user-email": user.email } : {}),
-          ...(user?.username ? { "x-vlu-username": user.username } : {}),
-        },
+        headers: { "Accept-Language": lang },
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       if (controller.signal.aborted) return;
-      if (!res.ok || !json.success) throw new Error("Dashboard refresh failed");
+      if (!res.ok || !json?.success) throw new Error("Dashboard refresh failed");
       setData(json);
       setLoadError(false);
     } catch (err: any) {
@@ -299,7 +301,7 @@ function DashboardContent() {
         }
       }
     }
-  }, [user?.id, user?.email, user?.username]);
+  }, [lang]);
 
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
@@ -351,16 +353,20 @@ function DashboardContent() {
     try {
       const res = await fetch(getAssetPath("/api/attendance/scan"), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({ logId }),
       });
-      const resData = await res.json();
-      if (resData.success) {
+      const resData = await res.json().catch(() => null);
+      if (res.ok && resData?.success) {
         setActionMessage(t.dashboard.checkoutSuccess);
         setTimeout(() => setActionMessage(null), 4000);
         loadDashboard();
       } else {
-        alert(t.dashboard.requestError);
+        alert(resData?.message || t.dashboard.requestError);
       }
     } catch (err: any) {
       alert(t.dashboard.connectionError);
@@ -378,7 +384,11 @@ function DashboardContent() {
     try {
       const res = await fetch(getAssetPath("/api/dashboard"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({
           studentCode: manualStudentCode.trim(),
           dutyDate: manualDate,
@@ -387,15 +397,15 @@ function DashboardContent() {
           note: manualNote,
         }),
       });
-      const resData = await res.json();
-      if (resData.success) {
+      const resData = await res.json().catch(() => null);
+      if (res.ok && resData?.success) {
         setActionMessage(t.dashboard.manualSuccess);
         setTimeout(() => setActionMessage(null), 4000);
         setShowManualModal(false);
         setManualStudentCode("");
         loadDashboard();
       } else {
-        alert(t.dashboard.requestError);
+        alert(resData?.message || t.dashboard.requestError);
       }
     } catch (err: any) {
       alert(t.dashboard.connectionError);
@@ -443,15 +453,19 @@ function DashboardContent() {
     try {
       const res = await fetch(getAssetPath(`/api/attendance/logs/${encodeURIComponent(adjustmentLog.id)}`), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({
           checkOutTime: labDateTimeInputToIso(`${getLabDateKey(new Date(adjustmentLog.checkInTime))}T${adjustmentCheckOutTime}`),
           reason: adjustmentReason.trim(),
         }),
       });
-      const response = await res.json();
-      if (!res.ok || !response.success) {
-        throw new Error(t.dashboard.adjustmentFailed);
+      const response = await res.json().catch(() => null);
+      if (!res.ok || !response?.success) {
+        throw new Error(response?.message || t.dashboard.adjustmentFailed);
       }
 
       setAdjustmentLog(null);
@@ -459,7 +473,7 @@ function DashboardContent() {
       setTimeout(() => setActionMessage(null), 4000);
       await loadDashboard();
     } catch (error: any) {
-      setAdjustmentError(t.dashboard.adjustmentFailed);
+      setAdjustmentError(error instanceof Error && error.message ? error.message : t.dashboard.adjustmentFailed);
     } finally {
       setAdjustmentSubmitting(false);
     }
@@ -738,6 +752,28 @@ function DashboardContent() {
     });
   }, [data, filteredLogs, studentSort]);
 
+  useEffect(() => {
+    setLogsPage(1);
+  }, [datePreset, statusFilter, searchTerm, studentFilter, activeTab]);
+
+  useEffect(() => {
+    setStudentsPage(1);
+  }, [searchTerm, studentSort, activeTab, datePreset]);
+
+  const totalLogsPages = Math.max(1, Math.ceil(filteredLogs.length / DASHBOARD_PAGE_SIZE));
+  const safeLogsPage = Math.min(logsPage, totalLogsPages);
+  const paginatedLogs = useMemo(() => {
+    const start = (safeLogsPage - 1) * DASHBOARD_PAGE_SIZE;
+    return filteredLogs.slice(start, start + DASHBOARD_PAGE_SIZE);
+  }, [filteredLogs, safeLogsPage]);
+
+  const totalStudentsPages = Math.max(1, Math.ceil(filteredStudentStats.length / DASHBOARD_PAGE_SIZE));
+  const safeStudentsPage = Math.min(studentsPage, totalStudentsPages);
+  const paginatedStudentStats = useMemo(() => {
+    const start = (safeStudentsPage - 1) * DASHBOARD_PAGE_SIZE;
+    return filteredStudentStats.slice(start, start + DASHBOARD_PAGE_SIZE);
+  }, [filteredStudentStats, safeStudentsPage]);
+
   const isLabOpen = (() => {
     const now = new Date();
     const day = now.getDay();
@@ -828,7 +864,11 @@ function DashboardContent() {
 
         {/* TIÊU ĐỀ KHI IN ẤN CHUẨN VLU (Chỉ hiện khi in) */}
         <div className="hidden print:block text-center border-b pb-4 mb-4">
-          <div className="text-sm font-bold uppercase">Trường Đại Học Văn Lang • Khoa Công Nghệ Thông Tin</div>
+          <div className="text-sm font-bold uppercase">
+            {lang === "en"
+              ? "Van Lang University • Faculty of Information Technology"
+              : "Trường Đại Học Văn Lang • Khoa Công Nghệ Thông Tin"}
+          </div>
           <h2 className="text-xl font-bold uppercase mt-1">{t.dashboard.printTitle}</h2>
           <div className="text-xs text-gray-500 mt-1">{t.dashboard.reportDate} {new Date().toLocaleDateString(lang === "vi" ? "vi-VN" : "en-US")}</div>
         </div>
@@ -876,8 +916,16 @@ function DashboardContent() {
         </section>
 
         {loadError && (
-          <div role="status" className="print:hidden rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            {t.dashboard.loadError}
+          <div role="status" className="print:hidden rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-2">
+            <span>{t.dashboard.loadError}</span>
+            <button
+              type="button"
+              onClick={() => loadDashboard()}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100 transition cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>{lang === "en" ? "Retry" : "Thử lại"}</span>
+            </button>
           </div>
         )}
 
@@ -911,7 +959,7 @@ function DashboardContent() {
                     >
                       {sv.snapshot ? (
                         <button onClick={() => setPreviewImage(sv.snapshot)} className="relative shrink-0 group" title={t.dashboard.previewPhoto}>
-                          <img src={sv.snapshot} alt={t.dashboard.checkInPhoto} className="h-11 w-11 rounded-lg border border-emerald-300 object-cover transition group-hover:opacity-80" />
+                          <img src={sv.snapshot} alt={t.dashboard.checkInPhoto} loading="lazy" decoding="async" className="h-11 w-11 rounded-lg border border-emerald-300 object-cover transition group-hover:opacity-80" />
                           <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40 text-xs text-white opacity-0 group-hover:opacity-100">{t.dashboard.viewPhoto}</span>
                         </button>
                       ) : (
@@ -1124,9 +1172,9 @@ function DashboardContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {filteredLogs.length > 0 ? filteredLogs.map((log: any, index: number) => (
+                    {paginatedLogs.length > 0 ? paginatedLogs.map((log: any, index: number) => (
                       <tr key={log.id} className="hover:bg-gray-50/80">
-                        <td className="px-3 py-3 text-gray-600">{index + 1}</td>
+                        <td className="px-3 py-3 text-gray-600">{(safeLogsPage - 1) * DASHBOARD_PAGE_SIZE + index + 1}</td>
                         <td className="px-3 py-3">
                           <div className="font-semibold text-gray-900">{log.studentName || t.dashboard.unnamedStudent}</div>
                           <div className="font-mono text-xs text-gray-600">{log.studentCode}</div>
@@ -1134,7 +1182,7 @@ function DashboardContent() {
                         <td className="px-3 py-3">
                           {log.snapshot ? (
                             <button type="button" onClick={() => setPreviewImage(log.snapshot)} className="group block" title={t.dashboard.viewPhoto}>
-                              <img src={log.snapshot} alt={t.dashboard.scanPhoto} className="h-10 w-10 rounded-lg border border-gray-200 object-cover transition group-hover:scale-105" />
+                              <img src={log.snapshot} alt={t.dashboard.scanPhoto} loading="lazy" decoding="async" className="h-10 w-10 rounded-lg border border-gray-200 object-cover transition group-hover:scale-105" />
                             </button>
                           ) : <span className="text-xs text-gray-500">—</span>}
                         </td>
@@ -1160,9 +1208,42 @@ function DashboardContent() {
                 </table>
               </div>
             )}
-            <p className="mt-2 text-right text-xs text-gray-600">
-              {t.dashboard.showing} <strong>{filteredLogs.length}</strong> {t.dashboard.ofTotal} <strong>{data?.allLogs?.length || 0}</strong> {t.dashboard.logCountUnit}
-            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+              <p>
+                {t.dashboard.showing}{" "}
+                <strong>
+                  {filteredLogs.length === 0
+                    ? 0
+                    : `${(safeLogsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–${Math.min(safeLogsPage * DASHBOARD_PAGE_SIZE, filteredLogs.length)}`}
+                </strong>{" "}
+                / <strong>{filteredLogs.length}</strong> ({t.dashboard.ofTotal} <strong>{data?.allLogs?.length || 0}</strong> {t.dashboard.logCountUnit})
+              </p>
+              {totalLogsPages > 1 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLogsPage((p) => Math.max(1, p - 1))}
+                    disabled={safeLogsPage <= 1}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>{lang === "en" ? "Prev" : "Trước"}</span>
+                  </button>
+                  <span className="px-2 font-mono font-semibold text-gray-800">
+                    {safeLogsPage} / {totalLogsPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLogsPage((p) => Math.min(totalLogsPages, p + 1))}
+                    disabled={safeLogsPage >= totalLogsPages}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>{lang === "en" ? "Next" : "Sau"}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className={activeTab === "students" ? "print:hidden" : "hidden print:hidden"}>
@@ -1195,10 +1276,10 @@ function DashboardContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {filteredStudentStats.length > 0 ? filteredStudentStats.map((student: any, index: number) => (
+                    {paginatedStudentStats.length > 0 ? paginatedStudentStats.map((student: any, index: number) => (
                       <React.Fragment key={student.studentCode}>
                         <tr className="hover:bg-gray-50/80">
-                          <td className="px-3 py-3 text-gray-600">{index + 1}</td>
+                          <td className="px-3 py-3 text-gray-600">{(safeStudentsPage - 1) * DASHBOARD_PAGE_SIZE + index + 1}</td>
                           <td className="px-3 py-3">
                             <div className="flex items-center gap-2">
                               <button
@@ -1284,9 +1365,42 @@ function DashboardContent() {
                 </table>
               </div>
             )}
-            <p className="mt-2 text-right text-xs text-gray-600">
-              {t.dashboard.showingStudents} <strong>{filteredStudentStats.length}</strong> {t.dashboard.studentCountUnit}
-            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+              <p>
+                {t.dashboard.showingStudents}{" "}
+                <strong>
+                  {filteredStudentStats.length === 0
+                    ? 0
+                    : `${(safeStudentsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–${Math.min(safeStudentsPage * DASHBOARD_PAGE_SIZE, filteredStudentStats.length)}`}
+                </strong>{" "}
+                / <strong>{filteredStudentStats.length}</strong> {t.dashboard.studentCountUnit}
+              </p>
+              {totalStudentsPages > 1 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setStudentsPage((p) => Math.max(1, p - 1))}
+                    disabled={safeStudentsPage <= 1}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>{lang === "en" ? "Prev" : "Trước"}</span>
+                  </button>
+                  <span className="px-2 font-mono font-semibold text-gray-800">
+                    {safeStudentsPage} / {totalStudentsPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStudentsPage((p) => Math.min(totalStudentsPages, p + 1))}
+                    disabled={safeStudentsPage >= totalStudentsPages}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>{lang === "en" ? "Next" : "Sau"}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* PRINT ALL RECORDS AND BOTH TABLES REGARDLESS OF ACTIVE TAB */}
@@ -1305,7 +1419,7 @@ function DashboardContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(data?.studentStats || []).map((student: any, index: number) => (
+                    {filteredStudentStats.length > 0 ? filteredStudentStats.map((student: any, index: number) => (
                       <tr key={student.id || student.studentCode} className="border-b border-gray-200 print:break-inside-avoid">
                         <td className="px-2 py-1.5">{index + 1}</td>
                         <td className="px-2 py-1.5 break-words">{student.fullName || t.dashboard.unnamedStudent}</td>
@@ -1313,7 +1427,11 @@ function DashboardContent() {
                         <td className="px-2 py-1.5 break-words">{student.className || "DTH-CNTT"}</td>
                         <td className="px-2 py-1.5">{student.totalShifts || 0}</td>
                       </tr>
-                    ))}
+                    )) : (
+                      <tr>
+                        <td colSpan={5} className="px-2 py-4 text-center text-gray-500">{t.dashboard.noFilteredStudents}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1336,7 +1454,7 @@ function DashboardContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(data?.allLogs || []).map((log: any, index: number) => (
+                    {filteredLogs.length > 0 ? filteredLogs.map((log: any, index: number) => (
                       <tr key={log.id} className="border-b border-gray-200 print:break-inside-avoid">
                         <td className="px-1.5 py-1">{index + 1}</td>
                         <td className="px-1.5 py-1 break-words">{log.studentName || t.dashboard.unnamedStudent}</td>
@@ -1347,7 +1465,11 @@ function DashboardContent() {
                         <td title={getLogDurationHint(log, t)} className="px-1.5 py-1 whitespace-nowrap">{getLogDurationLabel(log, t, lang)}</td>
                         <td className="whitespace-nowrap px-1.5 py-1"><LogStatusBadge log={log} /></td>
                       </tr>
-                    ))}
+                    )) : (
+                      <tr>
+                        <td colSpan={8} className="px-1.5 py-4 text-center text-gray-500">{t.dashboard.noFilteredLogs}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

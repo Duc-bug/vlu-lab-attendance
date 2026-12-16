@@ -377,7 +377,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const savedStudents = [];
+    const preparedMap = new Map<
+      string,
+      {
+        code: string;
+        fullName: string;
+        email: string;
+        phone: string | null;
+        className: string;
+      }
+    >();
+
     for (const row of rawStudents) {
       if (!row || typeof row !== "object") continue;
       const code = typeof row.studentCode === "string" ? row.studentCode.trim() : "";
@@ -406,34 +416,49 @@ export async function POST(req: NextRequest) {
       const className =
         rawClassName && rawClassName.length <= 60 ? rawClassName : vluInfo.suggestedClass;
 
-      const upserted = await prisma.student.upsert({
-        where: { studentCode: code },
-        create: {
-          studentCode: code,
-          fullName,
-          email,
-          phone,
-          className,
-          isActive: true,
-        },
-        update: {
-          fullName,
-          email,
-          phone,
-          className,
-          isActive: true,
-        },
-      });
+      preparedMap.set(code, { code, fullName, email, phone, className });
+    }
 
-      savedStudents.push({
-        id: upserted.id,
-        studentCode: upserted.studentCode,
-        fullName: upserted.fullName,
-        email: upserted.email,
-        className: upserted.className,
-        qrVersion: upserted.qrVersion,
-        qrSentAt: upserted.qrSentAt,
-      });
+    const preparedRows = Array.from(preparedMap.values());
+    const BATCH_SIZE = 50;
+    const savedStudents = [];
+
+    for (let i = 0; i < preparedRows.length; i += BATCH_SIZE) {
+      const chunk = preparedRows.slice(i, i + BATCH_SIZE);
+      const upsertedBatch = await prisma.$transaction(
+        chunk.map((item) =>
+          prisma.student.upsert({
+            where: { studentCode: item.code },
+            create: {
+              studentCode: item.code,
+              fullName: item.fullName,
+              email: item.email,
+              phone: item.phone,
+              className: item.className,
+              isActive: true,
+            },
+            update: {
+              fullName: item.fullName,
+              email: item.email,
+              phone: item.phone,
+              className: item.className,
+              isActive: true,
+            },
+          })
+        )
+      );
+
+      for (const upserted of upsertedBatch) {
+        savedStudents.push({
+          id: upserted.id,
+          studentCode: upserted.studentCode,
+          fullName: upserted.fullName,
+          email: upserted.email,
+          className: upserted.className,
+          qrVersion: upserted.qrVersion,
+          qrSentAt: upserted.qrSentAt,
+        });
+      }
     }
 
     await recordAuditLog({

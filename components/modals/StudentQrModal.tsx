@@ -33,33 +33,25 @@ export default function StudentQrModal({
   const [busyAction, setBusyAction] = useState<"SEND_EMAIL" | "REISSUE" | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const staffHeaders: Record<string, string> = {
-    ...(userId ? { "x-vlu-user-id": userId } : {}),
-    ...(userEmail ? { "x-vlu-user-email": userEmail } : {}),
-    ...(username ? { "x-vlu-username": username } : {}),
-  };
-
-  const authHeaders: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...staffHeaders,
-  };
-
   const loadQrPreview = async (days: number) => {
     setLoading(true);
     setFeedback(null);
     try {
       const res = await fetch(
         getAssetPath(`/api/students/qr?studentId=${encodeURIComponent(student.id)}&ttlDays=${days}`),
-        { headers: staffHeaders }
+        {
+          credentials: "include",
+          headers: { "Accept-Language": lang },
+        }
       );
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setQrDataUrl(data.qrDataUrl);
         setQrVersion(data.qrVersion);
         setQrSentAt(data.qrSentAt);
         setExpiresAtSec(data.expiresAtSec || 0);
       } else {
-        setFeedback({ ok: false, text: lang === "en" ? copy.loadError : data.message || copy.loadError });
+        setFeedback({ ok: false, text: lang === "en" ? copy.loadError : data?.message || copy.loadError });
       }
     } catch (e: any) {
       setFeedback({ ok: false, text: `${copy.connectionError} ${lang === "en" ? "Unable to reach the server." : e.message}` });
@@ -90,7 +82,11 @@ export default function StudentQrModal({
     try {
       const res = await fetch(getAssetPath("/api/students/qr"), {
         method: "POST",
-        headers: authHeaders,
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept-Language": lang,
+        },
         body: JSON.stringify({
           studentId: student.id,
           action,
@@ -98,17 +94,25 @@ export default function StudentQrModal({
           sendEmail: action === "SEND_EMAIL",
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setQrDataUrl(data.qrDataUrl);
         setQrVersion(data.qrVersion);
         setQrSentAt(data.qrSentAt);
         setExpiresAtSec(data.expiresAtSec || 0);
         const sentOk = data.emailResult ? Boolean(data.emailResult.sent) : true;
-        setFeedback({ ok: sentOk, text: lang === "en" ? (sentOk ? "QR card email sent." : "QR card created, but email delivery failed.") : data.message });
+        const feedbackText =
+          lang === "en"
+            ? action === "REISSUE"
+              ? "New QR card issued and previous code revoked."
+              : sentOk
+              ? "QR card email sent."
+              : "QR card created, but email delivery failed."
+            : data.message;
+        setFeedback({ ok: sentOk, text: feedbackText });
         onUpdated();
       } else {
-        setFeedback({ ok: false, text: lang === "en" ? copy.actionFailed : data.message || copy.actionFailed });
+        setFeedback({ ok: false, text: lang === "en" ? copy.actionFailed : data?.message || copy.actionFailed });
       }
     } catch (e: any) {
       setFeedback({ ok: false, text: `${copy.connectionError} ${lang === "en" ? "Unable to reach the server." : e.message}` });
