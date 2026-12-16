@@ -1210,13 +1210,26 @@ function DashboardContent() {
             )}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
               <p>
-                {t.dashboard.showing}{" "}
-                <strong>
-                  {filteredLogs.length === 0
-                    ? 0
-                    : `${(safeLogsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–${Math.min(safeLogsPage * DASHBOARD_PAGE_SIZE, filteredLogs.length)}`}
-                </strong>{" "}
-                / <strong>{filteredLogs.length}</strong> ({t.dashboard.ofTotal} <strong>{data?.allLogs?.length || 0}</strong> {t.dashboard.logCountUnit})
+                {totalLogsPages > 1 ? (
+                  <>
+                    {t.dashboard.showing}{" "}
+                    <strong>
+                      {(safeLogsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–{Math.min(safeLogsPage * DASHBOARD_PAGE_SIZE, filteredLogs.length)}
+                    </strong>{" "}
+                    / <strong>{filteredLogs.length}</strong>{" "}
+                    {filteredLogs.length !== (data?.allLogs?.length || 0) && (
+                      <>
+                        ({lang === "en" ? "total" : "tổng"} <strong>{data?.allLogs?.length || 0}</strong> {t.dashboard.logCountUnit})
+                      </>
+                    )}
+                    {filteredLogs.length === (data?.allLogs?.length || 0) && t.dashboard.logCountUnit}
+                  </>
+                ) : (
+                  <>
+                    {t.dashboard.showing} <strong>{filteredLogs.length}</strong> {t.dashboard.ofTotal}{" "}
+                    <strong>{data?.allLogs?.length || 0}</strong> {t.dashboard.logCountUnit}
+                  </>
+                )}
               </p>
               {totalLogsPages > 1 && (
                 <div className="inline-flex items-center gap-1.5">
@@ -1367,13 +1380,19 @@ function DashboardContent() {
             )}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
               <p>
-                {t.dashboard.showingStudents}{" "}
-                <strong>
-                  {filteredStudentStats.length === 0
-                    ? 0
-                    : `${(safeStudentsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–${Math.min(safeStudentsPage * DASHBOARD_PAGE_SIZE, filteredStudentStats.length)}`}
-                </strong>{" "}
-                / <strong>{filteredStudentStats.length}</strong> {t.dashboard.studentCountUnit}
+                {totalStudentsPages > 1 ? (
+                  <>
+                    {t.dashboard.showingStudents}{" "}
+                    <strong>
+                      {(safeStudentsPage - 1) * DASHBOARD_PAGE_SIZE + 1}–{Math.min(safeStudentsPage * DASHBOARD_PAGE_SIZE, filteredStudentStats.length)}
+                    </strong>{" "}
+                    / <strong>{filteredStudentStats.length}</strong> {t.dashboard.studentCountUnit}
+                  </>
+                ) : (
+                  <>
+                    {t.dashboard.showingStudents} <strong>{filteredStudentStats.length}</strong> {t.dashboard.studentCountUnit}
+                  </>
+                )}
               </p>
               {totalStudentsPages > 1 && (
                 <div className="inline-flex items-center gap-1.5">
